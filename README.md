@@ -1,0 +1,268 @@
+# Gestão Fácil
+
+O **Gestão Fácil** é um sistema de gestão comercial voltado a pequenos negócios, especialmente mercadinhos. O projeto busca reunir em uma API os cadastros e operações essenciais do negócio, mantendo os dados separados por empresa e registrando os efeitos de vendas, compras, estoque e caixa.
+
+## Objetivos e público-alvo
+
+- Apoiar pequenos comércios na gestão de produtos, estoque, clientes, fornecedores, compras, vendas e caixa.
+- Permitir que usuários operem em empresas às quais têm vínculo autorizado, sem misturar dados entre empresas.
+- Manter histórico e consistência nos movimentos que alteram estoque e caixa.
+
+O público-alvo definido para o projeto são pequenos negócios, em especial mercadinhos. A interface web ainda não está implementada; o componente atualmente disponível é a API.
+
+## Tecnologias
+
+- **Node.js** e **TypeScript** com modo estrito.
+- **Express 5** para a API HTTP.
+- **PostgreSQL** como banco de dados relacional.
+- **Prisma 6** para acesso ao banco, schema e migrations.
+- **JWT** (`jsonwebtoken`) e **bcryptjs** para autenticação.
+- **dotenv** para carregar variáveis de ambiente e **cors** para configuração de CORS.
+- **tsx** para executar o servidor TypeScript em desenvolvimento.
+
+As dependências e versões declaradas estão em [`api/package.json`](api/package.json); o lockfile correspondente é [`api/package-lock.json`](api/package-lock.json).
+
+## Arquitetura
+
+A aplicação implementada está em `api/` e segue uma organização MVC com camada de serviços:
+
+1. **Rotas** definem os caminhos HTTP e associam middlewares e controllers.
+2. **Middlewares** verificam o token e, nas rotas de negócio, carregam o contexto da empresa autorizada.
+3. **Controllers** validam entradas e traduzem resultados e erros para respostas HTTP.
+4. **Services** concentram regras de negócio, permissões e cálculos.
+5. **Models** implementam consultas e operações no Prisma, incluindo transações nos fluxos que precisam manter consistência.
+
+O [`api/src/app.ts`](api/src/app.ts) monta as rotas sob `/api`, habilita JSON e CORS. O [`api/src/server.ts`](api/src/server.ts) conecta ao banco e inicia o servidor na porta definida por `PORT` ou, por padrão, `3333`.
+
+## Estrutura atual
+
+```text
+.
+├── AGENTS.md
+├── README.md
+├── api/
+│   ├── CAIXA.md
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── prisma.config.ts
+│   ├── prisma/
+│   │   ├── schema.prisma
+│   │   └── migrations/
+│   ├── src/
+│   │   ├── app.ts
+│   │   ├── server.ts
+│   │   ├── config/
+│   │   ├── controllers/
+│   │   ├── generated/prisma/
+│   │   ├── middlewares/
+│   │   ├── models/
+│   │   ├── routes/
+│   │   ├── services/
+│   │   └── utils/
+│   └── tests/
+│       └── cash.test.ts
+└── apps/
+    └── web/  (sem implementação)
+```
+
+`api/dist/` é o diretório de saída configurado para o build TypeScript. O cliente Prisma gerado fica em `api/src/generated/prisma/`; não deve ser editado manualmente.
+
+## Módulos implementados
+
+- **Autenticação:** cadastro e login de usuários, com senha armazenada em hash e emissão de JWT.
+- **Empresas e vínculos:** criação, consulta, edição, ativação e desativação de empresas; vínculo de usuários com papéis.
+- **Categorias e produtos:** cadastro, consulta, edição e ativação/desativação; produtos mantêm preço, custo e dados de estoque.
+- **Estoque:** entradas, saídas, ajustes, histórico de movimentações e consulta de produtos com estoque baixo.
+- **Clientes:** cadastro, consulta, edição, ativação/desativação e histórico de vendas associado ao cliente.
+- **Fornecedores:** cadastro, consulta, edição, ativação/desativação e consulta de compras do fornecedor.
+- **Compras:** criação e edição de compras, confirmação, recebimento, cancelamento e consulta de itens.
+- **Vendas e pagamentos:** criação e edição de vendas, inclusão e consulta de pagamentos, finalização e cancelamento.
+- **Caixa:** cadastro de caixas físicos, abertura e consulta de sessão, suprimentos, sangrias, fechamento, histórico e movimentos.
+
+### Regras importantes dos fluxos
+
+- As rotas de negócio filtram e autorizam operações dentro da empresa selecionada. Os papéis e as ações permitidas dependem do serviço responsável por cada módulo.
+- O cadastro e a edição de produto aceitam saldo de estoque diretamente. Para operações com histórico, também existem as rotas próprias de movimentação.
+- Compras percorrem os estados `DRAFT`, `PENDING`, `RECEIVED` ou `CANCELLED`; o recebimento de compra pendente registra entradas no estoque.
+- Vendas são criadas como rascunho. A finalização valida pagamentos e sessão de caixa aberta, baixa o estoque e registra os recebimentos. O cancelamento de venda concluída não apaga o histórico da operação.
+- O caixa distingue dinheiro de pagamentos eletrônicos no cálculo do saldo físico. Consulte [`api/CAIXA.md`](api/CAIXA.md) para regras detalhadas e exemplos Insomnia.
+
+## Pré-requisitos
+
+- Node.js e npm instalados.
+- PostgreSQL acessível pelo ambiente da API.
+- Uma role e um banco PostgreSQL para o ambiente que será usado.
+
+O repositório não declara uma versão mínima de Node.js. Use uma versão compatível com as dependências listadas em `api/package.json`.
+
+## Instalação e configuração local
+
+Na raiz do repositório:
+
+```sh
+cd api
+npm ci
+cp .env.example .env
+```
+
+Edite `api/.env` com valores apropriados ao ambiente. **Os valores abaixo são fictícios e servem somente como formato de exemplo; não use essas credenciais em ambientes reais.**
+
+```dotenv
+PORT=3333
+DATABASE_URL="postgresql://gf_local:senha_ficticia@localhost:5432/gestao_facil?schema=public"
+JWT_SECRET=segredo_local_ficticio-substitua-por-um-valor-aleatorio
+JWT_EXPIRES_IN=1d
+```
+
+`DATABASE_URL` é consumida pelo Prisma. `JWT_SECRET` deve ser substituído por um segredo aleatório e exclusivo do ambiente; nunca compartilhe ou versione o arquivo `.env`.
+
+### PostgreSQL e Prisma
+
+Crie previamente a role e o banco no PostgreSQL. Exemplo com identificadores e senha fictícios, executado por uma conta autorizada do PostgreSQL:
+
+```sql
+CREATE ROLE gf_local LOGIN PASSWORD 'senha_ficticia';
+CREATE DATABASE gestao_facil OWNER gf_local;
+```
+
+Com o banco criado e `DATABASE_URL` configurada, na pasta `api/`:
+
+```sh
+npx prisma validate
+npx prisma generate
+npx prisma migrate status
+```
+
+O schema está em `api/prisma/schema.prisma`, o histórico incremental em `api/prisma/migrations/`, e a configuração do Prisma em `api/prisma.config.ts`.
+
+### Aplicação segura de migrations
+
+Antes de aplicar migrations em qualquer banco:
+
+1. Confirme o ambiente e o destino configurados em `DATABASE_URL`, sem publicar a URL ou seus dados de acesso.
+2. Execute `npx prisma migrate status` e confira o histórico aplicado e as pendências.
+3. Revise o SQL incremental pendente e verifique compatibilidade com os dados existentes, incluindo duplicidades, registros órfãos e restrições definidas em SQL.
+4. Em banco persistente, obtenha autorização para o destino, faça e valide um backup completo fora do repositório.
+5. Aplique somente as migrations esperadas com `npx prisma migrate deploy`.
+6. Confira novamente o status e compare a estrutura efetiva com o schema.
+
+Pare diante de divergências inesperadas ou falha no backup. Não use `prisma migrate reset` nem `prisma db push` para contornar problemas. Em uma instalação local nova, aplique também o procedimento acima antes de iniciar a API.
+
+## Desenvolvimento, build e testes
+
+Execute os comandos a seguir a partir de `api/`:
+
+```sh
+npm run dev
+```
+
+O comando inicia o servidor em modo de observação (`tsx watch`). Para gerar o build TypeScript:
+
+```sh
+npm run build
+```
+
+Após o build, o servidor compilado pode ser iniciado com:
+
+```sh
+npm run start
+```
+
+O teste automatizado disponível é executado diretamente pelo Node:
+
+```sh
+node --import tsx --test tests/cash.test.ts
+```
+
+Não há script `npm test` no `package.json`. O teste HTTP de integração é ignorado por padrão e exige `CASH_INTEGRATION=1`, um PostgreSQL **isolado** e a URL de teste validada pelo próprio teste. Não aponte testes de integração para um banco de desenvolvimento ou produção.
+
+## Autenticação e multi-tenancy
+
+- `POST /api/auth/register` e `POST /api/auth/login` são públicos.
+- O login retorna um JWT. Nas rotas protegidas, envie-o como `Authorization: Bearer <TOKEN>`.
+- As rotas de negócio também exigem `x-company-id`. O middleware verifica se o usuário autenticado tem vínculo ativo com a empresa; o identificador enviado pelo cliente não concede acesso por si só.
+- As rotas de negócio aplicam autenticação antes do contexto da empresa. As rotas de empresas exigem autenticação e verificam autorização no serviço.
+- Criar uma empresa cria também o vínculo `OWNER` do usuário responsável, na mesma transação.
+- Leituras e alterações de recursos devem respeitar a empresa e as relações autorizadas. A API não deve ser tratada como se IDs de outra empresa fossem acessíveis apenas por serem conhecidos.
+
+## API HTTP
+
+A API usa o prefixo `/api`. A rota `GET /` é pública e retorna uma mensagem de boas-vindas.
+
+| Módulo | Rotas registradas |
+| --- | --- |
+| Autenticação | `POST /api/auth/register`, `POST /api/auth/login` |
+| Empresas | `POST /api/companies`, `GET /api/companies`, `GET /api/companies/:id`, `PUT /api/companies/:id`, `PATCH /api/companies/:id/deactivate`, `PATCH /api/companies/:id/activate` |
+| Categorias | `POST /api/categories`, `GET /api/categories`, `GET /api/categories/:id`, `PUT /api/categories/:id`, `PATCH /api/categories/:id/deactivate`, `PATCH /api/categories/:id/activate` |
+| Produtos | `POST /api/products`, `GET /api/products`, `GET /api/products/:id`, `PUT /api/products/:id`, `PATCH /api/products/:id/deactivate`, `PATCH /api/products/:id/activate` |
+| Estoque | `POST /api/stock/movements/entry`, `POST /api/stock/movements/exit`, `POST /api/stock/movements/adjustment`, `GET /api/stock/movements`, `GET /api/stock/movements/:id`, `GET /api/stock/products/:productId/movements`, `GET /api/stock/low-stock` |
+| Clientes | `POST /api/customers`, `GET /api/customers`, `GET /api/customers/:id`, `PUT /api/customers/:id`, `PATCH /api/customers/:id/deactivate`, `PATCH /api/customers/:id/activate`, `GET /api/customers/:id/purchases`, `GET /api/customers/:id/sales` |
+| Fornecedores | `POST /api/suppliers`, `GET /api/suppliers`, `GET /api/suppliers/:id`, `PUT /api/suppliers/:id`, `PATCH /api/suppliers/:id/deactivate`, `PATCH /api/suppliers/:id/activate`, `GET /api/suppliers/:id/purchases` |
+| Compras | `POST /api/purchases`, `GET /api/purchases`, `GET /api/purchases/:id`, `PUT /api/purchases/:id`, `PATCH /api/purchases/:id/confirm`, `PATCH /api/purchases/:id/receive`, `PATCH /api/purchases/:id/cancel`, `GET /api/purchases/:id/items` |
+| Vendas | `POST /api/sales`, `GET /api/sales`, `GET /api/sales/:id`, `PUT /api/sales/:id`, `PATCH /api/sales/:id/finalize`, `PATCH /api/sales/:id/cancel`, `POST /api/sales/:id/payments`, `GET /api/sales/:id/payments` |
+| Caixa | `POST /api/cash/registers`, `GET /api/cash/registers`, `POST /api/cash/open`, `GET /api/cash/current`, `POST /api/cash/withdrawals`, `POST /api/cash/supplies`, `POST /api/cash/close`, `GET /api/cash/sessions`, `GET /api/cash/sessions/:id`, `GET /api/cash/movements` |
+
+Os exemplos a seguir usam `localhost:3333` e dados fictícios. Não reutilize a senha ou o segredo de demonstração fora de um ambiente local.
+
+### 1. Cadastrar usuário e autenticar
+
+```sh
+curl -X POST http://localhost:3333/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Usuário de Teste","email":"teste@example.test","password":"Senha-Ficticia-123"}'
+```
+
+```sh
+curl -X POST http://localhost:3333/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"teste@example.test","password":"Senha-Ficticia-123"}'
+```
+
+Use o campo `token` retornado no login nos exemplos protegidos.
+
+### 2. Criar empresa
+
+```sh
+curl -X POST http://localhost:3333/api/companies \
+  -H "Authorization: Bearer <TOKEN_JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Mercado de Exemplo"}'
+```
+
+A resposta contém `company`; use o `company.id` retornado como `x-company-id` nas rotas de negócio.
+
+### 3. Consultar produtos da empresa
+
+```sh
+curl http://localhost:3333/api/products \
+  -H "Authorization: Bearer <TOKEN_JWT>" \
+  -H "x-company-id: <ID_DA_EMPRESA>"
+```
+
+### 4. Registrar entrada de estoque
+
+```sh
+curl -X POST http://localhost:3333/api/stock/movements/entry \
+  -H "Authorization: Bearer <TOKEN_JWT>" \
+  -H "x-company-id: <ID_DA_EMPRESA>" \
+  -H "Content-Type: application/json" \
+  -d '{"productId":"<ID_DO_PRODUTO>","quantity":5,"reason":"Reposição"}'
+```
+
+Para exemplos completos de caixa, incluindo criação de caixa, abertura, suprimento, sangria, fechamento e consultas, consulte [`api/CAIXA.md`](api/CAIXA.md).
+
+## Situação do desenvolvimento
+
+### Implementado
+
+Os módulos listados acima estão presentes na API e suas rotas estão montadas em `api/src/app.ts`. Há uma suíte de testes em `api/tests/cash.test.ts`, atualmente focada em validações e operações de caixa/vendas, com cenário HTTP de integração protegido por configuração explícita.
+
+### Ainda não implementado ou recomendado para evolução
+
+- A pasta `apps/web/` existe, mas não contém uma aplicação web implementada.
+- As instruções do projeto recomendam ampliar os testes automatizados de compras e estoque e a cobertura de concorrência. Isso é uma recomendação futura, não uma funcionalidade já entregue.
+
+## Documentação relacionada
+
+- [`AGENTS.md`](AGENTS.md): estrutura, convenções, regras de negócio, isolamento por empresa, consistência financeira e procedimentos seguros do projeto.
+- [`api/CAIXA.md`](api/CAIXA.md): auditoria e regras detalhadas do caixa e das vendas relacionadas, rotas e exemplos Insomnia.
