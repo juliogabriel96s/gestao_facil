@@ -4,12 +4,12 @@ O objetivo da primeira versão comercial é permitir que um pequeno comércio ca
 
 ## Diagnóstico e leitura do plano
 
-Base da revisão estática em `1c62719`. O [README](../README.md), o [AGENTS.md](../AGENTS.md), a [auditoria de caixa](../api/CAIXA.md) e a [arquitetura](ARCHITECTURE.md) dão contexto. Para avaliar as entregas, foram considerados os [roteadores](../api/src/routes/), [middlewares](../api/src/middlewares/), [controllers](../api/src/controllers/), [serviços](../api/src/services/), [models](../api/src/models/), [validadores](../api/src/utils/validators.ts), [schema](../api/prisma/schema.prisma), [migrations](../api/prisma/migrations/) e [testes](../api/tests/cash.test.ts). Não houve execução de testes, inspeção de banco ou verificação de ambientes nesta revisão.
+Revisão inicial em `1c62719`, atualizada no encerramento da Etapa 0. O [README](../README.md), o [AGENTS.md](../AGENTS.md), a [auditoria de caixa](../api/CAIXA.md) e a [arquitetura](ARCHITECTURE.md) dão contexto. Para avaliar as entregas, foram considerados os [roteadores](../api/src/routes/), [middlewares](../api/src/middlewares/), [controllers](../api/src/controllers/), [serviços](../api/src/services/), [models](../api/src/models/), [validadores](../api/src/utils/validators.ts), [schema](../api/prisma/schema.prisma), [migrations](../api/prisma/migrations/) e [testes](../api/tests/).
 
 - **Base utilizável na API.** O monólito Express e TypeScript usa Prisma e PostgreSQL. Dez módulos possuem implementação. O vínculo entre usuário e empresa determina o perfil. A aplicação precisa conferir a empresa de cada relação, pois uma chave estrangeira por ID não basta.
-- **Caminho crítico.** Em [purchaseModel.ts](../api/src/models/purchaseModel.ts), uma falha retornada no meio do recebimento pode confirmar entradas anteriores e deixar a compra pendente. O incremento também ignora a contagem de linhas afetadas. Em [saleModel.ts](../api/src/models/saleModel.ts), a finalização e o cancelamento já convertem falhas em exceção para desfazer a transação. São achados de código, sem reprodução experimental nesta revisão.
+- **Recebimento de compras.** A Etapa 0 corrigiu a confirmação parcial reproduzida em PostgreSQL. O [fluxo transacional](ARCHITECTURE.md#11-compras-e-estoque) bloqueia os produtos em ordem, valida antes de gravar e protege contra repetição.
 - **Limites atuais.** O produto aceita edição direta de saldo. As chaves de idempotência são opcionais e limitadas a operações específicas. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema não contém títulos a pagar ou receber.
-- **Prontidão.** Há testes concentrados em caixa e vendas. A integração HTTP é opcional. Não há aplicação web implementada nem evidência suficiente no repositório para certificar operação em produção.
+- **Prontidão.** Há testes de compras, estoque, caixa e vendas. A integração HTTP é opcional. Não há aplicação web implementada nem evidência suficiente no repositório para certificar operação em produção.
 
 ### Convenções
 
@@ -58,8 +58,8 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
   - Dependência — Empresa e vendas. Aceite — Validar documento, ativação e histórico restrito ao cliente da empresa. Risco — Histórico misturado.
 - [ ] **Fornecedores para rastrear abastecimento** — Parcialmente implementado · P1
   - Dependência — Empresa e compras. Aceite — Conferir documento, ativação e lista de compras por fornecedor. Risco — Compra atribuída incorretamente.
-- [ ] **Compras para receber mercadoria uma única vez** — Parcialmente implementado · P0
-  - Dependência — Fornecedor e produtos. Aceite — Falha no segundo item desfaz tudo, repetição válida gera uma entrada por item e nova tentativa não duplica. Risco — Recebimento parcial.
+- [x] **Recebimento único de compras nos cenários da Etapa 0** — Concluído · P0
+  - Dependência — Fornecedor e produtos. Aceite verificado — Falha no segundo item desfez as escritas, a nova tentativa gerou uma entrada por item e o reenvio foi recusado. Risco residual — Contenção em compras grandes.
 - [ ] **Vendas para baixar estoque na conclusão** — Parcialmente implementado · P0
   - Dependência — Produtos, pagamentos e sessão. Aceite — Testar rascunho, baixa única, falta de sessão e reposição única no cancelamento. Risco — Baixa duplicada.
 - [ ] **Pagamentos para compor o total da venda** — Parcialmente implementado · P0
@@ -237,7 +237,7 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
 - [ ] **Testes unitários para fixar regras** — Parcialmente implementado · P0
   - Dependência — Serviços e validadores. Aceite — Cobrir dinheiro, arredondamento, estados e perfis além dos testes de caixa. Risco — Regressão silenciosa.
 - [ ] **Testes de integração para verificar PostgreSQL real** — Parcialmente implementado · P0
-  - Dependência — Banco isolado e migrations. Aceite — Executar cenário HTTP e ampliar para compras, estoque e títulos com rollback. Risco — Integração pulada.
+  - Dependência — Banco isolado e migrations. Aceite — Manter a cobertura de compras, estoque, caixa e vendas e ampliar para títulos com rollback. Risco — Integração pulada.
 - [ ] **Testes end-to-end para validar jornada completa** — Pendente · P1
   - Dependência — Web e PDV. Aceite — Automatizar login, compra, venda, cancelamento e fechamento. Risco — Falha entre camadas.
 - [ ] **Testes multi-tenant para impedir acesso cruzado** — Parcialmente implementado · P0
@@ -333,13 +333,19 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 ## Próximas tarefas — Financeiro
 
-**Recomendação.** O próximo módulo é Contas a Pagar e a Receber. Antes de integrá-lo às compras, corrigir e testar o recebimento parcial identificado na fase 2. Para o mercadinho, a primeira entrega deve responder quanto vence hoje, quanto já foi liquidado e quais clientes ou fornecedores ainda têm saldo.
+**Etapa 0 — Estabilização do recebimento de compras. Concluída nos cenários testados.**
+
+- Na execução integrada em PostgreSQL temporário, o executor registrou 14 aprovações, incluindo o agrupador dos dez cenários de compras e estoque. Nenhuma falha ou cenário pulado. O responsável pelo projeto confirmou os 12 passos manuais no Insomnia.
+- No encerramento, a auditoria somente de leitura no desenvolvimento encontrou duas compras recebidas, quatro itens e quatro entradas compatíveis. Não identificou divergências, duplicações ou relações entre empresas distintas no recorte verificado. Não havia compras pendentes nessa fotografia.
+- Permanecem pendentes testes de carga com compras grandes. Eventuais entradas parciais antigas exigem conferência e autorização para correção.
+
+**Próxima etapa — Etapa 1 — Fundação do banco de dados do módulo Financeiro.** Pendente de autorização. Revisar o modelo de títulos e baixas, as restrições de empresa e unicidade e a estratégia de migration incremental. Preservar o histórico sem geração retroativa de títulos.
 
 **Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. Títulos e baixas exigem persistência nova. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
 
 ### Ordem sugerida e critérios de aceitação
 
-1. [ ] **Estabilizar compras.** Reproduzir falha no segundo produto, ordenar bloqueios, conferir quantidade de linhas alteradas e desfazer toda a operação em falha. Confirmar que uma nova tentativa válida gera somente as entradas esperadas.
+1. [x] **Etapa 0.** Estabilizar o recebimento e verificar rollback, concorrência, isolamento e repetição.
 2. [ ] **Definir contrato e autorização.** Propor gestão inicial por OWNER, ADMIN e MANAGER, sujeita à validação de negócio. Especificar consulta, criação, baixa, correção e cancelamento. Negar outros perfis por padrão até decisão explícita. Validar empresa de cada referência.
 3. [ ] **Modelar títulos e baixas.** Propor direção, empresa, contraparte, valor original, vencimento, categoria e origem opcional. Registrar valor, data, método, autor e identificador de reenvio de cada baixa. Definir unicidade por empresa e operação, rejeitar reutilização com conteúdo divergente e preservar histórico de correções. Revisar migration incremental em base isolada.
 4. [ ] **Entregar primeiro contas a pagar, depois a receber.** Começar por títulos manuais, consulta paginada, totais por situação e filtros por contraparte e vencimento. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
@@ -360,7 +366,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 | Título parcialmente liquidado passa do vencimento local | Apenas o saldo restante aparece em atraso |
 | Baixa externa e venda mista no mesmo dia | Caixa físico contém apenas efeitos próprios da sessão e relatórios distinguem origens |
 
-Executar os mesmos casos aplicáveis nas duas direções. Em `api/`, verificar `npm run build` e a suíte existente com `node --import tsx --test tests/cash.test.ts`. A integração HTTP exige `CASH_INTEGRATION=1` e banco PostgreSQL isolado conforme a proteção do arquivo. Acrescentar testes específicos de compras e Financeiro antes de declarar esses critérios atendidos. Em alterações Prisma, seguir o procedimento de [migrations](ARCHITECTURE.md#18-gerenciamento-de-migrations).
+Executar os mesmos casos aplicáveis nas duas direções. Em `api/`, verificar `npm run build` e executar as duas suítes conforme o [guia de integração segura](../README.md#integração-segura-com-postgresql). Acrescentar testes específicos do Financeiro antes de declarar os critérios atendidos. Em alterações Prisma, seguir o procedimento de [migrations](ARCHITECTURE.md#18-gerenciamento-de-migrations).
 
 ## Manutenção do roadmap
 

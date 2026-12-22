@@ -201,6 +201,7 @@ interface LockedPurchaseRow {
 export type ReceivePurchaseTxResult =
   | { status: "NOT_FOUND" }
   | { status: "ALREADY_RECEIVED" }
+  | { status: "EXISTING_ENTRIES" }
   | { status: "INVALID_STATUS"; currentStatus: PurchaseStatus }
   | { status: "NO_ITEMS" }
   | { status: "PRODUCT_NOT_FOUND"; productId: string }
@@ -452,10 +453,18 @@ export async function receivePurchaseTransaction(
       };
     }
 
+    // Uma tentativa anterior à correção pode ter gravado só parte das entradas.
+    const existingEntry = await tx.stockMovement.findFirst({
+      where: { companyId, purchaseId: id, type: StockMovementType.ENTRY },
+      select: { id: true },
+    });
+    if (existingEntry) {
+      return { status: "EXISTING_ENTRIES" };
+    }
+
     const items = await tx.purchaseItem.findMany({
       where: { purchaseId: id },
       select: {
-        id: true,
         productId: true,
         quantity: true,
       },
@@ -471,28 +480,28 @@ export async function receivePurchaseTransaction(
         }`
       : null;
 
-    for (const item of items) {
-      const product = await tx.product.findFirst({
-        where: {
-          id: item.productId,
-          companyId,
-        },
-        select: {
-          id: true,
-          name: true,
-          active: true,
-        },
-      });
+    // Mesma ordem de bloqueio das vendas, mesmo com itens repetidos ou invertidos.
+    const productIds = Array.from(new Set(items.map(item => item.productId))).sort();
+    for (const productId of productIds) {
+      const [product] = await tx.$queryRaw<Array<{ name: string; active: boolean }>>`
+        SELECT name, active
+        FROM "Product"
+        WHERE id = ${productId} AND "companyId" = ${companyId}
+        FOR UPDATE
+      `;
 
       if (!product) {
-        return { status: "PRODUCT_NOT_FOUND", productId: item.productId };
+        return { status: "PRODUCT_NOT_FOUND", productId };
       }
 
       if (!product.active) {
         return { status: "PRODUCT_INACTIVE", productName: product.name };
       }
+    }
 
-      await tx.product.updateMany({
+    // Após a primeira escrita, qualquer falha deve lançar exceção para reverter tudo.
+    for (const item of items) {
+      const updated = await tx.product.updateMany({
         where: {
           id: item.productId,
           companyId,
@@ -504,6 +513,9 @@ export async function receivePurchaseTransaction(
           },
         },
       });
+      if (updated.count !== 1) {
+        throw new Error("Falha ao atualizar o estoque do produto bloqueado.");
+      }
 
       await tx.stockMovement.create({
         data: {
@@ -520,7 +532,7 @@ export async function receivePurchaseTransaction(
     }
 
     const purchase = await tx.purchase.update({
-      where: { id },
+      where: { id, companyId, status: PurchaseStatus.PENDING },
       data: {
         status: PurchaseStatus.RECEIVED,
         receivedAt: new Date(),

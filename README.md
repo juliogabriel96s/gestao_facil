@@ -60,7 +60,8 @@ O [`api/src/app.ts`](api/src/app.ts) monta as rotas sob `/api`, habilita JSON e 
 │   │   ├── services/
 │   │   └── utils/
 │   └── tests/
-│       └── cash.test.ts
+│       ├── cash.test.ts
+│       └── purchase.test.ts
 └── apps/
     └── web/  (sem implementação)
 ```
@@ -83,7 +84,7 @@ O [`api/src/app.ts`](api/src/app.ts) monta as rotas sob `/api`, habilita JSON e 
 
 - As rotas de negócio filtram e autorizam operações dentro da empresa selecionada. Os papéis e as ações permitidas dependem do serviço responsável por cada módulo.
 - O cadastro e a edição de produto aceitam saldo de estoque diretamente. Para operações com histórico, também existem as rotas próprias de movimentação.
-- Compras percorrem os estados `DRAFT`, `PENDING`, `RECEIVED` ou `CANCELLED`; o recebimento de compra pendente registra entradas no estoque.
+- Compras passam de `DRAFT` para `PENDING` na confirmação. O recebimento valida e bloqueia os produtos antes de registrar as entradas e marcar `RECEIVED`. Compras já recebidas ou pendentes com entradas anteriores retornam 409. Neste último caso, confira o histórico antes de qualquer correção. Rascunhos e pendentes podem ser cancelados (`CANCELLED`).
 - Vendas são criadas como rascunho. A finalização valida pagamentos e sessão de caixa aberta, baixa o estoque e registra os recebimentos. O cancelamento de venda concluída não apaga o histórico da operação.
 - O caixa distingue dinheiro de pagamentos eletrônicos no cálculo do saldo físico. Consulte [`api/CAIXA.md`](api/CAIXA.md) para regras detalhadas e exemplos Insomnia.
 
@@ -168,13 +169,20 @@ Após o build, o servidor compilado pode ser iniciado com:
 npm run start
 ```
 
-O teste automatizado disponível é executado diretamente pelo Node:
+Execute as duas suítes em `api/` com Node.js. Não há script `npm test`.
 
 ```sh
-node --import tsx --test tests/cash.test.ts
+node --import tsx --test tests/cash.test.ts tests/purchase.test.ts
 ```
 
-Não há script `npm test` no `package.json`. O teste HTTP de integração é ignorado por padrão e exige `CASH_INTEGRATION=1`, um PostgreSQL **isolado** e a URL de teste validada pelo próprio teste. Não aponte testes de integração para um banco de desenvolvimento ou produção.
+### Integração segura com PostgreSQL
+
+Sem as opções de integração, o executor pula os cenários que acessam o banco. Os testes de compras fazem gravações e simulam dados inconsistentes. Use exclusivamente uma instância temporária isolada, com dados fictícios. Nunca use o banco de desenvolvimento ou produção.
+
+1. Prepare um cluster descartável restrito à máquina local. O nome final do diretório de dados precisa começar com `gf-receive-` seguido de letras, números ou hífens. Confirme que a porta 56743 está livre antes de iniciar o servidor.
+2. Configure `DATABASE_URL` apenas no processo de teste. [purchase.test.ts](api/tests/purchase.test.ts) exige protocolo `postgresql`, endereço `127.0.0.1:56743`, banco `postgres`, consulta exata `?schema=public`, sem senha ou fragmento na URL. Confira no servidor o diretório de dados, o banco e o schema **antes** de aplicar as migrations existentes no destino temporário. A proteção da suíte só atua ao iniciar os testes.
+3. Defina `PURCHASE_INTEGRATION=1` para compras. Para executar também a integração de caixa e vendas, use `CASH_INTEGRATION=1` e respeite o destino exato verificado em [cash.test.ts](api/tests/cash.test.ts). Preserve todas as verificações dos testes.
+4. Execute o comando das duas suítes acima. Confira se nenhum cenário esperado foi pulado. Encerre a instância temporária e descarte somente os dados de teste após verificar o destino.
 
 ## Autenticação e multi-tenancy
 
@@ -255,12 +263,12 @@ Para exemplos completos de caixa, incluindo criação de caixa, abertura, suprim
 
 ### Implementado
 
-Os módulos listados acima estão presentes na API e suas rotas estão montadas em `api/src/app.ts`. Há uma suíte de testes em `api/tests/cash.test.ts`, atualmente focada em validações e operações de caixa/vendas, com cenário HTTP de integração protegido por configuração explícita.
+Os módulos acima estão montados em `api/src/app.ts`. A [Etapa 0](docs/ROADMAP.md#próximas-tarefas--financeiro) estabilizou o recebimento de compras nos cenários testados. A execução integrada registrou 14 testes aprovados, incluindo o agrupador de compras, sem falhas ou testes pulados. O responsável pelo projeto confirmou os 12 passos manuais no Insomnia.
 
 ### Ainda não implementado ou recomendado para evolução
 
 - A pasta `apps/web/` existe, mas não contém uma aplicação web implementada.
-- As instruções do projeto recomendam ampliar os testes automatizados de compras e estoque e a cobertura de concorrência. Isso é uma recomendação futura, não uma funcionalidade já entregue.
+- Falta medir a duração das travas em compras grandes e ampliar os ensaios de carga concorrente. Consulte a [estratégia transacional](docs/ARCHITECTURE.md#11-compras-e-estoque).
 
 ## Documentação relacionada
 

@@ -415,6 +415,11 @@ export async function receivePurchase(
       throw new PurchaseError("Compra não encontrada ou sem acesso.", 404);
     case "ALREADY_RECEIVED":
       throw new PurchaseError("Esta compra já foi recebida anteriormente.", 409);
+    case "EXISTING_ENTRIES":
+      throw new PurchaseError(
+        "A compra pendente já possui entradas de estoque. Confira as movimentações antes de prosseguir.",
+        409
+      );
     case "INVALID_STATUS":
       throw new PurchaseError(
         `Somente compras com status PENDING podem ser recebidas (status atual: ${result.currentStatus}).`,

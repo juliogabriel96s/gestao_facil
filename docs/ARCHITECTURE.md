@@ -179,14 +179,23 @@ flowchart TD
     D -->|Cancelar| C[CANCELLED]
     P -->|Cancelar| C
     P -->|Receber| L[Travar compra e conferir estado e itens]
-    L --> I[Validar produto da empresa e situação ativa]
-    I -->|Válido| E[Incrementar estoque e gravar ENTRY]
-    E -->|Próximo item| I
-    E -->|Último item| R[RECEIVED com data e responsável]
-    I -->|Inválido| F[Retornar falha com risco de entrada parcial]
+    L -->|Entrada anterior| H[Recusar com HTTP 409]
+    L -->|Sem entrada anterior| I[Travar produtos por ID e validar empresa e atividade]
+    I -->|Todos válidos| E[Incrementar estoque e gravar ENTRY por item]
+    E -->|Falha| X[Rollback integral]
+    E -->|Todos os itens processados| R[Atualizar PENDING para RECEIVED com data e responsável]
+    R -->|Falha| X
+    I -->|Produto inválido| F[Recusar sem gravar]
 ```
 
-A confirmação não movimenta saldo. O [recebimento](../api/src/models/purchaseModel.ts) trava a compra e rejeita nova entrada quando ela já está recebida. Cada entrada identifica a compra e o recebedor. A seção 19 detalha a falha possível antes da transição final.
+A confirmação não movimenta saldo. Antes da Etapa 0, o [recebimento](../api/src/models/purchaseModel.ts) intercalava validações e escritas. Ao encontrar um produto inválido depois de gravar uma entrada, o retorno normal de um erro de domínio permitia ao Prisma confirmar as escritas. A reprodução em PostgreSQL deixou uma entrada e elevou o primeiro saldo de 5 para 6,25 com a compra ainda em `PENDING`.
+
+O fluxo atual usa o mesmo `tx` do início ao fim.
+
+1. Bloqueia a compra por empresa e ID com `FOR UPDATE`. Revalida `PENDING` e rejeita com 409 tanto uma compra já recebida quanto uma pendente com entrada anterior. A segunda situação exige conferência do histórico. A proteção não altera saldos antigos.
+2. Ordena os IDs distintos dos produtos como em vendas e bloqueia cada linha com `FOR UPDATE`. Confere empresa e atividade de todos os produtos antes da primeira escrita. Os retornos de erro de domínio ocorrem nessa fase.
+3. Para cada item original, inclusive linhas repetidas do mesmo produto, incrementa o saldo e exige exatamente uma linha afetada. Registra uma entrada com compra, quantidade e recebedor. A atualização final exige ID, empresa e estado pendente.
+4. Se uma escrita falhar ou o incremento não afetar exatamente uma linha, a exceção sai da transação e desfaz todos os efeitos. Uma tentativa concorrente aguarda a trava da compra e reavalia o estado antes de prosseguir.
 
 No [estoque manual](../api/src/models/stockMovementModel.ts), a entrada incrementa o saldo e a saída usa decremento condicionado à disponibilidade. O ajuste trava o produto, compara o saldo contado com o registrado e grava a diferença com sinal quando há mudança. Estoque baixo inclui igualdade com o mínimo.
 
@@ -265,10 +274,11 @@ Para auditar uma venda, siga os itens até os produtos e movimentos de estoque, 
 
 ## 17. Estratégia atual de testes
 
-Em `api/`, `npm run build` executa a compilação. A suíte [cash.test.ts](../api/tests/cash.test.ts) roda com `node --import tsx --test tests/cash.test.ts`. Não há script `npm test`.
+Em `api/`, `npm run build` compila a API. O [README](../README.md#integração-segura-com-postgresql) descreve a execução combinada de [cash.test.ts](../api/tests/cash.test.ts) e [purchase.test.ts](../api/tests/purchase.test.ts) e as proteções do PostgreSQL temporário. Não há script `npm test`.
 
 - Os testes locais cobrem centavos, meios eletrônicos, valores inválidos e fechamento zerado.
-- O cenário HTTP usa PostgreSQL e inclui chamadas concorrentes. Fica pulado sem `CASH_INTEGRATION=1`. Exige banco isolado, dados fictícios, migrations preparadas e a configuração de teste aceita pelo arquivo. Preserve a proteção de destino.
+- A integração de caixa e vendas exige `CASH_INTEGRATION=1`. A de compras exige `PURCHASE_INTEGRATION=1` e verifica o diretório do cluster. Ambas usam PostgreSQL isolado e dados fictícios.
+- A suíte de compras cobre falha após a primeira entrada por estouro numérico no incremento seguinte, nova tentativa, produto inativo, isolamento, cálculos, estoque manual e concorrência entre recebimentos, edição, confirmação e cancelamento.
 - Os exemplos de Insomnia em CAIXA.md apoiam a verificação manual. A execução padrão da suíte não comprova o comportamento de locks e rollback em PostgreSQL.
 
 ## 18. Gerenciamento de migrations
@@ -288,9 +298,9 @@ Os riscos abaixo foram identificados por leitura estática. As propostas são me
 
 | Situação atual e impacto | Proposta futura |
 | --- | --- |
-| **Recebimento parcial de compra.** Em `purchaseModel.ts`, o laço incrementa e grava a entrada de cada item antes de validar o próximo. Se um produto posterior estiver ausente ou inativo, o retorno normal de falha pode confirmar entradas anteriores e deixar a compra PENDING. Uma nova tentativa pode duplicá-las. | Priorizar um teste com dois produtos, o segundo inativado após a confirmação. Exigir saldo e histórico inalterados após falha e uma única entrada por item após nova tentativa. Usar rollback explícito para resultados de falha. |
-| **Concorrência no recebimento.** A leitura de produto ativo precede um `updateMany` cujo contador é ignorado. Uma desativação concorrente pode permitir movimento sem incremento. O laço também não fixa a ordem dos produtos entre compras distintas. | Bloquear produtos em ordem estável, revalidar atividade e exigir uma linha alterada antes de registrar cada entrada. Testar recebimentos concorrentes com produtos em comum. |
+| **Entradas históricas.** A proteção contra duplicidade bloqueia compras pendentes com entradas anteriores. | Se houver conflito, comparar por compra e produto as quantidades e a multiplicidade das linhas antes de autorizar qualquer correção. |
+| **Concorrência no recebimento.** Os bloqueios ordenados reduzem o risco de deadlocks, mas permanecem até o fim da transação. | Medir espera, duração e vazão com compras grandes e vendas concorrentes. |
 | **Histórico de estoque incompleto.** Cadastro e edição de produto aceitam `stock` diretamente. O saldo pode mudar fora do fluxo de movimentos. | Avaliar compatibilidade dos clientes antes de restringir a edição ou registrar ajustes auditáveis. |
 | **Reenvios e devoluções.** A chave é opcional e não existe fluxo de devolução parcial ou posterior ao cancelamento. Estornos eletrônicos exigem conciliação externa. | Avaliar adoção de chaves pelos clientes e projetar tratamento auditável de pendências antes de mudar contratos. |
 | **Custo de conciliação.** Operações de caixa carregam movimentos da sessão para recalcular totais sob trava. Sessões longas podem aumentar a espera. | Medir volume e tempo de bloqueio. Comparar agregação no banco com os resultados decimais atuais. |
-| **Cobertura concentrada em caixa e vendas.** A suíte padrão pula a integração HTTP. | Ampliar testes isolados de compras, estoque, autorização entre empresas e falhas após escritas parciais. |
+| **Integrações opcionais.** O executor pula os cenários de PostgreSQL sem configuração explícita. | Conferir a contagem de cenários pulados e incluir as suítes em ambiente isolado de integração contínua. |
