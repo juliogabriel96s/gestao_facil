@@ -1,0 +1,296 @@
+# Arquitetura do Gestão Fácil
+
+Este documento descreve a implementação versionada da API. O [README](../README.md) orienta a instalação, [CAIXA.md](../api/CAIXA.md) reúne a auditoria histórica e os exemplos HTTP e [AGENTS.md](../AGENTS.md) define as práticas de manutenção. O código e o SQL indicam o comportamento previsto para uma instalação com as migrations aplicadas. O estado de um banco específico exige verificação própria.
+
+## 1. Visão geral
+
+O Gestão Fácil atende pequenos comércios, especialmente mercadinhos. A aplicação é um monólito modular. Uma API atende várias empresas, com módulos organizados por domínio dentro de cada camada. Eles compartilham o processo Node.js, o cliente Prisma e o banco PostgreSQL. Isso permite concluir uma venda e registrar seus efeitos no estoque e no caixa na mesma transação.
+
+```mermaid
+flowchart LR
+    C[Cliente HTTP] --> A
+    subgraph API [API Express]
+        A[Rotas e middlewares] --> B[Controllers]
+        B --> V[Validadores]
+        B --> S[Serviços]
+        A -->|Identidade e vínculo| S
+        S --> M[Models]
+        M --> P[Prisma Client]
+    end
+    P -->|Consultas e SQL parametrizado| D[(PostgreSQL)]
+```
+
+## 2. Stack tecnológica
+
+| Tecnologia | Responsabilidade |
+| --- | --- |
+| Node.js, TypeScript estrito e CommonJS | Execução, contratos entre camadas e formato dos módulos |
+| Express 5, cors e dotenv | Roteamento HTTP, processamento de JSON, CORS e configuração por ambiente |
+| bcryptjs e jsonwebtoken | Proteção e comparação de senhas, assinatura e verificação de JWT |
+| Prisma 6 e Prisma.Decimal | Cliente tipado, transações, acesso a SQL, migrations e aritmética decimal |
+| PostgreSQL | Persistência relacional, chaves, restrições, índices e bloqueios de linhas |
+| tsx, tsc e node:test | Desenvolvimento, compilação e execução dos testes |
+
+O [manifesto](../api/package.json) também declara Zod. O contrato usado pelos controllers é o dos validadores manuais.
+
+## 3. Estrutura de diretórios
+
+| Caminho a partir da raiz | Conteúdo |
+| --- | --- |
+| `api/src/server.ts`, `api/src/app.ts` | Inicialização e composição da aplicação |
+| `api/src/routes/`, `api/src/middlewares/` | Interface HTTP e contexto da requisição |
+| `api/src/controllers/`, `api/src/utils/validators.ts` | Adaptação HTTP, entradas e filtros |
+| `api/src/services/`, `api/src/models/` | Regras de domínio e persistência |
+| `api/src/config/database.ts`, `api/src/generated/prisma/` | Instância do cliente e código gerado |
+| `api/prisma.config.ts`, `api/prisma/` | Configuração, schema e histórico SQL |
+| `api/tests/`, `api/CAIXA.md` | Testes e referência operacional |
+| `docs/` | Documentação arquitetural |
+
+A interface web prevista para `apps/web/` ainda não está implementada. O build produz `api/dist/`. O cliente gerado e a saída de compilação não são fontes de edição manual.
+
+## 4. MVC e responsabilidades
+
+A API adapta MVC a respostas JSON. O controller monta a representação HTTP, sem camada de templates. Rotas escolhem a ação e a sequência de middlewares. Validadores convertem entradas externas em dados tipados. Serviços aplicam permissões, consultam recursos relacionados, calculam valores e interpretam resultados de domínio.
+
+Os models concentram seleções de campos e consultas. Também executam regras que dependem do estado sob bloqueio. Para entender a finalização, por exemplo, é necessário ler tanto [saleService.ts](../api/src/services/saleService.ts) quanto [saleModel.ts](../api/src/models/saleModel.ts). A decisão de aceitar a baixa depende do saldo no instante da escrita.
+
+## 5. Caminho de uma requisição autenticada
+
+Na inicialização, [server.ts](../api/src/server.ts) conecta o Prisma antes de abrir a porta configurada, por padrão 3333. [app.ts](../api/src/app.ts) aplica CORS e JSON. Sob `/api/sales` e `/api/cash`, valida a sintaxe de `Idempotency-Key`, quando enviada, antes da autenticação. A rota pública `GET /` retorna uma mensagem de boas-vindas.
+
+```mermaid
+sequenceDiagram
+    participant C as Cliente
+    participant A as Express e saleRoutes
+    participant U as authMiddleware
+    participant E as companyMiddleware
+    participant H as saleController
+    participant S as saleService
+    participant M as Models e PostgreSQL
+    C->>A: PATCH /api/sales/:id/finalize
+    A->>U: Ler Bearer
+    U->>M: Consultar usuário via authService após verificar JWT
+    M-->>U: Usuário ativo
+    U->>E: req.user
+    E->>M: Verificar vínculo e empresa via companyService
+    M-->>E: Empresa e perfil autorizados
+    E->>H: req.companyContext
+    H->>S: finalizeSale com contexto, operador e ID validado
+    S->>M: Após conferir perfil, executar transação
+    alt Sucesso
+        M-->>S: Venda concluída e efeitos confirmados
+        S-->>H: Resultado
+        H-->>C: 200 JSON
+    else Falha de domínio na transação
+        M-->>S: Resultado após rollback
+        S-->>H: Erro de domínio
+        H-->>C: Status e mensagem
+    end
+```
+
+O diagrama acompanha o caminho autorizado. Falhas de autenticação ou contexto encerram a requisição no próprio middleware. Um ID inválido encerra a ação no controller antes da transação.
+
+## 6. Isolamento entre empresas
+
+As empresas compartilham tabelas. O usuário é global e o vínculo `Membership` define seu perfil em cada empresa. O header `x-company-id` seleciona o contexto desejado. [companyMiddleware.ts](../api/src/middlewares/companyMiddleware.ts) exige o usuário autenticado e chama `authorizeCompanyAccess` para verificar empresa e vínculo ativos.
+
+O escopo de negócio vem de `context.company.id`. Ele se aplica a consultas, contagens, alterações e referências, inclusive quando o operador participa de duas empresas. Por exemplo, a venda precisa pertencer à empresa selecionada antes de consultar seus pagamentos. Uma sessão é localizada pela empresa de seu caixa físico. Uma categoria associada a um produto precisa pertencer à empresa e estar ativa na associação.
+
+Várias chaves estrangeiras referenciam apenas o ID do destino. Elas garantem a existência do registro, mas sozinhas não garantem que duas entidades tenham o mesmo proprietário. A verificação na aplicação é parte essencial do isolamento.
+
+## 7. Identidade e autorização
+
+`POST /api/auth/register` e `POST /api/auth/login` são públicos. O [serviço de autenticação](../api/src/services/authService.ts) usa bcryptjs no cadastro e na conferência da senha. O JWT identifica o usuário pelo campo `sub` e tem expiração configurável, por padrão um dia. A cada requisição protegida, o middleware verifica o Bearer e carrega o usuário ativo em `req.user`. O perfil efetivo vem do vínculo consultado na empresa.
+
+As rotas de empresas usam autenticação e autorização no [serviço](../api/src/services/companyService.ts). Criar uma empresa cria também o vínculo OWNER na mesma transação. A reativação exige vínculo ativo mesmo com a empresa inativa.
+
+| Ação | Perfis autorizados |
+| --- | --- |
+| Alterar ativação da empresa | OWNER |
+| Editar dados da empresa | OWNER, ADMIN |
+| Gerenciar cadastros, compras, movimentos manuais de estoque e caixas físicos | OWNER, ADMIN, MANAGER |
+| Cancelar venda concluída | OWNER, ADMIN, MANAGER |
+| Operar vendas, cancelar rascunhos e operar sessões próprias | OWNER, ADMIN, MANAGER, CASHIER |
+
+Os serviços usam `assertCompanyRole` por ação. As permissões de escrita da tabela não definem todas as leituras. EMPLOYEE não tem acesso ao módulo de caixa.
+
+## 8. Modelo relacional
+
+O [schema Prisma](../api/prisma/schema.prisma) define as cardinalidades. O recorte abaixo omite algumas ligações de autoria e empresa para facilitar a leitura. O círculo indica participação opcional e a extremidade ramificada indica muitos registros.
+
+```mermaid
+erDiagram
+    User ||--o{ Membership : possui
+    Company ||--o{ Membership : autoriza
+    Company ||--o{ Category : organiza
+    Company ||--o{ Product : cadastra
+    Category o|--o{ Product : classifica
+    Company ||--o{ Supplier : cadastra
+    Supplier ||--o{ Purchase : fornece
+    Company ||--o{ Purchase : recebe
+    Purchase ||--o{ PurchaseItem : contem
+    Product ||--o{ PurchaseItem : compoe
+    Product ||--o{ StockMovement : movimenta
+    Purchase o|--o{ StockMovement : origina
+    Sale o|--o{ StockMovement : origina
+    Company ||--o{ Customer : cadastra
+    Customer o|--o{ Sale : realiza
+    Company ||--o{ Sale : registra
+    Sale ||--o{ SaleItem : contem
+    Product ||--o{ SaleItem : compoe
+    Sale ||--o{ Payment : recebe
+    Company ||--o{ CashRegister : possui
+    CashRegister ||--o{ CashSession : hospeda
+    CashSession o|--o{ Sale : vincula
+    CashSession ||--o{ CashMovement : registra
+    Payment o|--o{ CashMovement : referencia
+    Sale o|--o{ CashMovement : referencia
+```
+
+Há um vínculo por par usuário e empresa. Nomes de categoria e caixa, SKU, código de barras e documentos de clientes e fornecedores têm unicidade por empresa em suas respectivas tabelas. O documento da própria empresa tem unicidade global. Itens guardam quantidade, custo ou preço unitário, desconto e total, preservando os valores da operação diante de alterações no cadastro.
+
+`StockMovement` e `CashMovement` também têm empresa própria. O usuário pode aparecer em papéis distintos, como criador e recebedor de uma compra, responsável pela abertura, autor de um movimento e responsável pelo fechamento.
+
+## 9. Módulos existentes
+
+| Prefixo sob `/api` | Responsabilidade |
+| --- | --- |
+| `auth` e `companies` | Identidade, empresas, vínculos e autorização |
+| `categories` e `products` | Organização do catálogo, preços, saldo e estoque mínimo |
+| `customers` e `suppliers` | Cadastros e situação ativa de clientes e fornecedores |
+| `stock` | Entradas, saídas, ajustes e histórico de movimentos |
+| `purchases` | Compras de fornecedores, itens, confirmação, recebimento e cancelamento |
+| `sales` | Vendas, itens, pagamentos, finalização e cancelamento |
+| `cash` | Caixas físicos, sessões, movimentos, consultas e conciliação |
+
+## 10. Comunicação entre módulos
+
+As chamadas são locais e síncronas do ponto de vista da requisição. O serviço de compras consulta os models de fornecedores e produtos. O de vendas consulta clientes e produtos. Em [customerRoutes.ts](../api/src/routes/customerRoutes.ts), os históricos `/:id/purchases` e `/:id/sales` seguem controllers distintos e consultam vendas ao cliente. As compras de fornecedores seguem outro fluxo.
+
+Compras e vendas escrevem em produtos e movimentos diretamente em seus models. Alterar apenas o serviço de estoque manual não altera esses caminhos. O model de vendas passa o mesmo cliente transacional às funções de [cashModel.ts](../api/src/models/cashModel.ts), incluindo o registro de recebimentos e devoluções.
+
+## 11. Compras e estoque
+
+O serviço valida fornecedor e produtos no escopo. O subtotal soma os itens após desconto individual. O total subtrai o desconto geral e adiciona despesas adicionais. Só o rascunho admite edição.
+
+```mermaid
+flowchart TD
+    D[DRAFT] -->|Confirmar| P[PENDING]
+    D -->|Cancelar| C[CANCELLED]
+    P -->|Cancelar| C
+    P -->|Receber| L[Travar compra e conferir estado e itens]
+    L --> I[Validar produto da empresa e situação ativa]
+    I -->|Válido| E[Incrementar estoque e gravar ENTRY]
+    E -->|Próximo item| I
+    E -->|Último item| R[RECEIVED com data e responsável]
+    I -->|Inválido| F[Retornar falha com risco de entrada parcial]
+```
+
+A confirmação não movimenta saldo. O [recebimento](../api/src/models/purchaseModel.ts) trava a compra e rejeita nova entrada quando ela já está recebida. Cada entrada identifica a compra e o recebedor. A seção 19 detalha a falha possível antes da transição final.
+
+No [estoque manual](../api/src/models/stockMovementModel.ts), a entrada incrementa o saldo e a saída usa decremento condicionado à disponibilidade. O ajuste trava o produto, compara o saldo contado com o registrado e grava a diferença com sinal quando há mudança. Estoque baixo inclui igualdade com o mínimo.
+
+## 12. Vendas, pagamentos e baixa
+
+O rascunho admite edição e pagamentos. O subtotal incorpora os descontos dos itens e o total deduz o desconto geral. Um pagamento aprovado não pode fazer a soma aprovada ultrapassar o total. Registrar o pagamento ainda não lança recebimento na sessão.
+
+```mermaid
+flowchart TD
+    D[DRAFT com itens] --> P[Registrar pagamentos no rascunho]
+    D -->|Finalizar| L
+    P -->|Finalizar| L[Travar venda e conferir estado, itens e saídas anteriores]
+    L --> T{Total aprovado igual ao total da venda?}
+    T -->|Não| X[Rollback da finalização]
+    T -->|Sim| B[Agrupar produtos, travar e baixar estoque com EXIT]
+    B -->|Falha de estoque| X
+    B -->|Sucesso| S{Uma sessão aberta do operador na empresa?}
+    S -->|Não| X
+    S -->|Sim| M[Registrar SALE_PAYMENT por pagamento aprovado]
+    M -->|Conflito| X
+    M -->|Sucesso| V[COMPLETED vinculada à sessão]
+    V -->|Cancelar com permissão| R[Repor estoque com ENTRY]
+    R --> Q{Devolução em dinheiro confirmada?}
+    Q -->|Não| C[CANCELLED]
+    Q -->|Sim| F{Sessão original aberta, recebimentos conferidos e saldo suficiente?}
+    F -->|Sim| G[Registrar SALE_REFUND integral em dinheiro]
+    G --> C
+    F -->|Não| Y[Rollback do cancelamento]
+```
+
+A sessão é do usuário que finaliza. A baixa ocorre antes da busca da sessão dentro da transação, por isso uma falha tardia precisa desfazê-la. Os pagamentos previamente registrados no rascunho permanecem. Não há associação retroativa de pagamentos históricos a sessões.
+
+Cancelar rascunho não repõe estoque. Para uma venda concluída, a transação revalida o estado usado na autorização, repõe o estoque uma vez e preserva os pagamentos e movimentos originais. Com `cashRefundConfirmed: true`, a devolução exige correspondência de venda, pagamento, método e valor. Se inviável, a operação falha com 409. Sem confirmação, o saldo físico permanece intacto. Os indicadores `paymentRefundRequired` e `electronicRefundRequired` orientam a conciliação de pendências.
+
+## 13. Ciclo do caixa
+
+1. **Abertura.** O operador seleciona o caixa físico da empresa e informa o fundo inicial. A transação bloqueia o caixa e verifica se já há sessão aberta.
+2. **Operação.** Suprimento (`SUPPLY`) adiciona dinheiro e sangria (`WITHDRAWAL`) retira até o disponível. A sessão deve estar aberta e pertencer ao operador. Com várias sessões, a operação manual precisa identificar o caixa e a consulta de movimentos precisa desambiguar a sessão. A finalização de venda exige uma única sessão aberta.
+3. **Fechamento.** Sob trava, o model recalcula o esperado pelos movimentos, compara com o contado e grava valores, diferença, horário e responsável. A atualização condicionada impede fechar novamente a mesma sessão.
+
+**Esperado** = abertura + recebimentos CASH + suprimentos − sangrias − devoluções efetivas CASH.
+
+**Diferença** = valor contado − esperado. Uma diferença negativa indica falta de dinheiro físico.
+
+Pix, cartões, transferências e outros meios não aumentam o numerário. `totalSales` e `salesByPaymentMethod` são brutos. Por exemplo, com abertura de R$ 50, venda de R$ 30 em dinheiro e R$ 70 em Pix, o esperado é R$ 80. Uma sangria de R$ 20 reduz o esperado para R$ 60 e mantém os recebimentos brutos em R$ 100.
+
+## 14. Transações, concorrência e idempotência
+
+Operações interdependentes usam `prisma.$transaction`. As escritas internas precisam usar `tx`. Uma exceção interrompe a transação. Retornar normalmente um objeto de erro pode confirmar escritas anteriores. Em vendas, `runSaleTransaction` converte resultados diferentes de `SUCCESS` em exceção e recupera o resultado após o rollback.
+
+- **Vendas.** O bloqueio da venda serializa alterações de estado e inclusão de pagamentos. Finalização e reposição agrupam quantidades e travam produtos por ID ordenado, reduzindo conflitos de ordem.
+- **Compras.** Confirmação e cancelamento condicionam a atualização ao estado. Edição e recebimento usam `FOR UPDATE` na compra.
+- **Caixa.** A sessão é travada para movimentação e fechamento. O índice parcial `CashSession_one_open` garante uma sessão aberta por caixa físico. Essa garantia não limita o número de caixas abertos por usuário.
+
+| Operação | Unicidade persistida |
+| --- | --- |
+| Suprimento e sangria | `CashMovement(companyId, requestId)`, compartilhada pelos dois tipos |
+| Pagamento | `Payment(saleId, requestId)` |
+| Movimento associado a pagamento | `CashMovement(paymentId, type)`, permitindo separar recebimento e devolução |
+
+A chave opcional aceita de 1 a 128 caracteres alfanuméricos ASCII, ponto, hífen, dois-pontos ou sublinhado. Reenvios devem manter a chave. A repetição pode resultar em 409 ou falhar antes por estado ou saldo. Não há garantia de reprodução da resposta original. Sem chave, lançamentos iguais podem ser distintos. A checagem de formato no prefixo inteiro não torna todas as rotas idempotentes.
+
+## 15. Validação e erros
+
+[validators.ts](../api/src/utils/validators.ts) concentra tipos, normalização, validação de corpos, datas, filtros e paginação. O controller verifica `valid` em `ValidationResult` antes de acessar `data` e também verifica parâmetros da rota. O serviço pode rejeitar uma entrada sintaticamente válida por estado, vínculo ou saldo.
+
+Os controllers traduzem erros de domínio com `statusCode`. A convenção é 400 para entrada inválida, inclusive ausência do header de empresa, 401 para autenticação inválida ou ausente, 403 para acesso insuficiente, 404 para ausência no escopo e 409 para conflitos conforme a ação. Violações de unicidade conhecidas recebem tratamento específico. Os caminhos de erro interno tratados retornam mensagem genérica com 500. O tratamento está distribuído pelos controllers e middlewares.
+
+## 16. Segurança e integridade financeira
+
+O responsável vem da identidade autenticada. As seleções de usuário público separam os dados de autenticação da resposta. CORS está habilitado com a configuração padrão. A autorização de acesso aos dados depende dos middlewares e serviços.
+
+Os cálculos usam `Prisma.Decimal` com arredondamento `ROUND_HALF_UP` nos pontos de cálculo monetário. O schema usa em geral `Decimal(12,2)` para dinheiro e `Decimal(12,3)` para quantidades. Esperado e diferença de fechamento usam `Decimal(20,2)`. Valores Decimal são serializados como strings. A restrição SQL `CashMovement_positive` exige valor positivo e o tipo define o efeito no saldo.
+
+Para auditar uma venda, siga os itens até os produtos e movimentos de estoque, e os pagamentos até os movimentos da sessão. Confira devoluções separadamente dos recebimentos. Sessões antigas sem movimentos podem ter histórico insuficiente para reconstruir o saldo.
+
+## 17. Estratégia atual de testes
+
+Em `api/`, `npm run build` executa a compilação. A suíte [cash.test.ts](../api/tests/cash.test.ts) roda com `node --import tsx --test tests/cash.test.ts`. Não há script `npm test`.
+
+- Os testes locais cobrem centavos, meios eletrônicos, valores inválidos e fechamento zerado.
+- O cenário HTTP usa PostgreSQL e inclui chamadas concorrentes. Fica pulado sem `CASH_INTEGRATION=1`. Exige banco isolado, dados fictícios, migrations preparadas e a configuração de teste aceita pelo arquivo. Preserve a proteção de destino.
+- Os exemplos de Insomnia em CAIXA.md apoiam a verificação manual. A execução padrão da suíte não comprova o comportamento de locks e rollback em PostgreSQL.
+
+## 18. Gerenciamento de migrations
+
+O [histórico SQL](../api/prisma/migrations/) parte da estrutura inicial e evolui por estoque, campos de clientes e fornecedores, compras, enums de vendas, vendas e caixa. A [migration de caixa](../api/prisma/migrations/20261222160000_cash_module/migration.sql) inclui o índice parcial e a restrição de valor positivo que exigem conferência específica.
+
+Procedimento de manutenção previsto em AGENTS.md, com comandos executados em `api/`:
+
+1. Identificar ambiente, banco e schema sem divulgar dados de conexão. Conferir `npx prisma migrate status`, histórico aplicado, pendências e estrutura real.
+2. Preparar SQL incremental preservando migrations aplicadas. Revisar órfãos, duplicidades e registros legados. Para mudanças Prisma, executar `npx prisma validate` e `npx prisma generate`.
+3. Em banco persistente, obter autorização para o destino e validar backup completo fora do repositório. Interromper diante de divergências inesperadas ou falha no backup.
+4. Aplicar pendências esperadas com `npx prisma migrate deploy`. Repetir o status, comparar a estrutura com `prisma migrate diff` e conferir dados, restrições e índices SQL. Evitar reset ou `db push` como correção de divergências.
+
+## 19. Limitações atuais e propostas futuras
+
+Os riscos abaixo foram identificados por leitura estática. As propostas são melhorias futuras e não alteram o comportamento descrito.
+
+| Situação atual e impacto | Proposta futura |
+| --- | --- |
+| **Recebimento parcial de compra.** Em `purchaseModel.ts`, o laço incrementa e grava a entrada de cada item antes de validar o próximo. Se um produto posterior estiver ausente ou inativo, o retorno normal de falha pode confirmar entradas anteriores e deixar a compra PENDING. Uma nova tentativa pode duplicá-las. | Priorizar um teste com dois produtos, o segundo inativado após a confirmação. Exigir saldo e histórico inalterados após falha e uma única entrada por item após nova tentativa. Usar rollback explícito para resultados de falha. |
+| **Concorrência no recebimento.** A leitura de produto ativo precede um `updateMany` cujo contador é ignorado. Uma desativação concorrente pode permitir movimento sem incremento. O laço também não fixa a ordem dos produtos entre compras distintas. | Bloquear produtos em ordem estável, revalidar atividade e exigir uma linha alterada antes de registrar cada entrada. Testar recebimentos concorrentes com produtos em comum. |
+| **Histórico de estoque incompleto.** Cadastro e edição de produto aceitam `stock` diretamente. O saldo pode mudar fora do fluxo de movimentos. | Avaliar compatibilidade dos clientes antes de restringir a edição ou registrar ajustes auditáveis. |
+| **Reenvios e devoluções.** A chave é opcional e não existe fluxo de devolução parcial ou posterior ao cancelamento. Estornos eletrônicos exigem conciliação externa. | Avaliar adoção de chaves pelos clientes e projetar tratamento auditável de pendências antes de mudar contratos. |
+| **Custo de conciliação.** Operações de caixa carregam movimentos da sessão para recalcular totais sob trava. Sessões longas podem aumentar a espera. | Medir volume e tempo de bloqueio. Comparar agregação no banco com os resultados decimais atuais. |
+| **Cobertura concentrada em caixa e vendas.** A suíte padrão pula a integração HTTP. | Ampliar testes isolados de compras, estoque, autorização entre empresas e falhas após escritas parciais. |
