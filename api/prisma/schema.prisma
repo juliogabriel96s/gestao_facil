@@ -84,6 +84,13 @@ model Company {
   sales          Sale[]
   cashRegisters  CashRegister[]
   cashMovements  CashMovement[]
+
+  financialCategories        FinancialCategory[]
+  financialAccounts          FinancialAccount[]
+  financialEntries           FinancialEntry[]
+  financialInstallmentGroups FinancialInstallmentGroup[]
+  financialTransactions      FinancialTransaction[]
+  financialRequests          FinancialRequest[]
 }
 
 model User {
@@ -117,6 +124,12 @@ model Membership {
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  financialEntriesCreated   FinancialEntry[]            @relation("FinancialEntryCreator")
+  financialEntriesCancelled FinancialEntry[]            @relation("FinancialEntryCanceller")
+  financialGroupsCreated    FinancialInstallmentGroup[]
+  financialTransactions     FinancialTransaction[]
+  financialRequests         FinancialRequest[]
 
   @@unique([userId, companyId])
   @@index([companyId])
@@ -193,9 +206,13 @@ model Customer {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   sales   Sale[]
 
+  financialEntries FinancialEntry[]
+
   @@unique([companyId, document])
   @@index([companyId])
   @@index([companyId, name])
+
+  @@unique([companyId, id])
 }
 
 model Supplier {
@@ -221,9 +238,13 @@ model Supplier {
   company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
   purchases Purchase[]
 
+  financialEntries FinancialEntry[]
+
   @@unique([companyId, document])
   @@index([companyId])
   @@index([companyId, name])
+
+  @@unique([companyId, id])
 }
 
 model StockMovement {
@@ -282,10 +303,14 @@ model Purchase {
   items          PurchaseItem[]
   stockMovements StockMovement[]
 
+  financialEntries FinancialEntry[]
+
   @@index([companyId])
   @@index([companyId, supplierId])
   @@index([companyId, status])
   @@index([companyId, purchaseDate])
+
+  @@unique([companyId, id, supplierId])
 }
 
 model PurchaseItem {
@@ -407,10 +432,14 @@ model Sale {
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
+  financialEntries FinancialEntry[]
+
   @@index([companyId, createdAt])
   @@index([companyId, status])
   @@index([cashSessionId])
   @@index([customerId])
+
+  @@unique([companyId, id, customerId])
 }
 
 model SaleItem {
@@ -444,4 +473,187 @@ model Payment {
   cashMovements CashMovement[]
 
   @@index([saleId])
+}
+
+enum FinancialEntryType {
+  PAYABLE
+  RECEIVABLE
+}
+
+enum FinancialEntryOrigin {
+  MANUAL
+  PURCHASE
+  SALE
+}
+
+enum FinancialEntryStatus {
+  OPEN
+  PARTIALLY_SETTLED
+  SETTLED
+  CANCELLED
+}
+
+enum FinancialAccountType {
+  BANK
+  DIGITAL_WALLET
+  EXTERNAL_CASH
+  OTHER
+}
+
+enum FinancialTransactionType {
+  SETTLEMENT
+  REVERSAL
+}
+
+/// Unicidade do nome normalizado por empresa e tipo definida em SQL.
+model FinancialCategory {
+  id          String             @id @default(cuid())
+  companyId   String
+  name        String
+  description String?
+  type        FinancialEntryType
+  active      Boolean            @default(true)
+  createdAt   DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @db.Timestamptz(3)
+
+  company Company          @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries FinancialEntry[]
+
+  @@unique([companyId, id, type])
+}
+
+model FinancialAccount {
+  id          String               @id @default(cuid())
+  companyId   String
+  name        String
+  description String?
+  type        FinancialAccountType
+  active      Boolean              @default(true)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @db.Timestamptz(3)
+
+  company      Company                @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  transactions FinancialTransaction[]
+
+  @@unique([companyId, id])
+}
+
+model FinancialInstallmentGroup {
+  id               String               @id @default(cuid())
+  companyId        String
+  type             FinancialEntryType
+  origin           FinancialEntryOrigin @default(MANUAL)
+  description      String
+  totalAmount      Decimal              @db.Decimal(12, 2)
+  installmentCount Int
+  issueDate        DateTime             @db.Date
+  firstDueDate     DateTime             @db.Date
+  createdById      String
+  createdAt        DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime             @updatedAt @db.Timestamptz(3)
+
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy Membership       @relation(fields: [createdById, companyId], references: [userId, companyId], onDelete: Restrict, onUpdate: Restrict)
+  entries   FinancialEntry[]
+
+  @@unique([companyId, id, type, origin])
+}
+
+model FinancialEntry {
+  id                 String               @id @default(cuid())
+  companyId          String
+  type               FinancialEntryType
+  origin             FinancialEntryOrigin @default(MANUAL)
+  status             FinancialEntryStatus @default(OPEN)
+  description        String
+  notes              String?
+  originalAmount     Decimal              @db.Decimal(12, 2)
+  settledAmount      Decimal              @default(0) @db.Decimal(12, 2)
+  issueDate          DateTime             @db.Date
+  dueDate            DateTime             @db.Date
+  categoryId         String
+  customerId         String?
+  supplierId         String?
+  purchaseId         String?
+  saleId             String?
+  installmentGroupId String?
+  /// Um título avulso também ocupa a posição 1 na origem comercial.
+  installmentNumber  Int                  @default(1)
+  createdById        String
+  cancelledById      String?
+  cancelledAt        DateTime?            @db.Timestamptz(3)
+  cancelReason       String?
+  createdAt          DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(3)
+
+  company          Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  category         FinancialCategory          @relation(fields: [companyId, categoryId, type], references: [companyId, id, type], onDelete: Restrict, onUpdate: Restrict)
+  customer         Customer?                  @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  supplier         Supplier?                  @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  purchase         Purchase?                  @relation(fields: [companyId, purchaseId, supplierId], references: [companyId, id, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  sale             Sale?                      @relation(fields: [companyId, saleId, customerId], references: [companyId, id, customerId], onDelete: Restrict, onUpdate: Restrict)
+  installmentGroup FinancialInstallmentGroup? @relation(fields: [companyId, installmentGroupId, type, origin], references: [companyId, id, type, origin], onDelete: Restrict, onUpdate: Restrict)
+  createdBy        Membership                 @relation("FinancialEntryCreator", fields: [createdById, companyId], references: [userId, companyId], onDelete: Restrict, onUpdate: Restrict)
+  cancelledBy      Membership?                @relation("FinancialEntryCanceller", fields: [cancelledById, companyId], references: [userId, companyId], onDelete: Restrict, onUpdate: Restrict)
+  transactions     FinancialTransaction[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, installmentGroupId, installmentNumber], map: "FinancialEntry_group_number_key")
+  @@unique([companyId, purchaseId, installmentNumber])
+  @@unique([companyId, saleId, installmentNumber])
+  @@index([companyId, type, status, dueDate])
+  @@index([companyId, status, dueDate])
+  @@index([companyId, dueDate])
+  @@index([companyId, categoryId])
+  @@index([companyId, customerId])
+  @@index([companyId, supplierId])
+  @@index([companyId, origin])
+}
+
+/// Histórico de inclusão. Correções devem criar um estorno integral.
+model FinancialTransaction {
+  id                 String                    @id @default(cuid())
+  companyId          String
+  financialEntryId   String
+  type               FinancialTransactionType
+  amount             Decimal                   @db.Decimal(12, 2)
+  paymentMethod      PaymentMethod
+  financialAccountId String
+  transactionDate    DateTime                  @db.Timestamptz(3)
+  notes              String?
+  userId             String
+  reversalOfId       String?                   @unique
+  /// Discriminador da FK de estorno, fixado em SETTLEMENT pelo CHECK.
+  reversalOfType     FinancialTransactionType?
+  reason             String?
+  createdAt          DateTime                  @default(now()) @db.Timestamptz(3)
+
+  company     Company                @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entry       FinancialEntry         @relation(fields: [companyId, financialEntryId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  account     FinancialAccount       @relation(fields: [companyId, financialAccountId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  performedBy Membership             @relation(fields: [userId, companyId], references: [userId, companyId], onDelete: Restrict, onUpdate: Restrict)
+  reversalOf  FinancialTransaction?  @relation("FinancialReversal", fields: [companyId, financialEntryId, reversalOfId, reversalOfType, amount, paymentMethod, financialAccountId], references: [companyId, financialEntryId, id, type, amount, paymentMethod, financialAccountId], onDelete: Restrict, onUpdate: Restrict, map: "FinancialTransaction_original_fkey")
+  /// A unicidade de reversalOfId limita a coleção a zero ou um registro.
+  reversals   FinancialTransaction[] @relation("FinancialReversal")
+
+  @@unique([companyId, financialEntryId, id, type, amount, paymentMethod, financialAccountId], map: "FinancialTransaction_original_key")
+  @@index([companyId, financialEntryId, transactionDate])
+  @@index([companyId, transactionDate])
+  @@index([companyId, financialAccountId, transactionDate])
+}
+
+model FinancialRequest {
+  id                 String   @id @default(cuid())
+  companyId          String
+  operation          String   @db.VarChar(80)
+  requestId          String   @db.VarChar(128)
+  requestFingerprint String   @db.VarChar(128)
+  resourceId         String
+  userId             String?
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy Membership? @relation(fields: [userId, companyId], references: [userId, companyId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([companyId, operation, requestId])
 }

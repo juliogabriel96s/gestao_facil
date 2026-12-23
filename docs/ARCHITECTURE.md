@@ -118,6 +118,8 @@ Os serviços usam `assertCompanyRole` por ação. As permissões de escrita da t
 
 O [schema Prisma](../api/prisma/schema.prisma) define as cardinalidades. O recorte abaixo omite algumas ligações de autoria e empresa para facilitar a leitura. O círculo indica participação opcional e a extremidade ramificada indica muitos registros.
 
+A [fundação financeira](FINANCIAL.md) tem diagrama próprio. As chaves compostas protegem as relações entre empresa, títulos, documentos comerciais, parcelas, contas, autoria por vínculo e transações. A API ainda não usa esses modelos. A migration não gera títulos retroativos.
+
 ```mermaid
 erDiagram
     User ||--o{ Membership : possui
@@ -280,10 +282,13 @@ Em `api/`, `npm run build` compila a API. O [README](../README.md#integração-s
 - A integração de caixa e vendas exige `CASH_INTEGRATION=1`. A de compras exige `PURCHASE_INTEGRATION=1` e verifica o diretório do cluster. Ambas usam PostgreSQL isolado e dados fictícios.
 - A suíte de compras cobre falha após a primeira entrada por estouro numérico no incremento seguinte, nova tentativa, produto inativo, isolamento, cálculos, estoque manual e concorrência entre recebimentos, edição, confirmação e cancelamento.
 - Os exemplos de Insomnia em CAIXA.md apoiam a verificação manual. A execução padrão da suíte não comprova o comportamento de locks e rollback em PostgreSQL.
+- As [suítes financeiras](FINANCIAL.md#validação-e-implantação) exercitam as restrições do banco e os dois caminhos de aplicação das migrations. Exigem configuração explícita e PostgreSQL descartável.
 
 ## 18. Gerenciamento de migrations
 
 O [histórico SQL](../api/prisma/migrations/) parte da estrutura inicial e evolui por estoque, campos de clientes e fornecedores, compras, enums de vendas, vendas e caixa. A [migration de caixa](../api/prisma/migrations/20261222160000_cash_module/migration.sql) inclui o índice parcial e a restrição de valor positivo que exigem conferência específica.
+
+A nona migration, `20261223000000_financial_foundation`, acrescenta a estrutura financeira e quatro índices únicos de apoio em Customer, Supplier, Purchase e Sale. Após os ensaios em ambiente temporário, a aplicação no desenvolvimento local preservou o conteúdo das 16 tabelas comerciais e deixou as seis financeiras vazias. A [validação da Etapa 1.1](FINANCIAL.md#etapa-11--desenvolvimento-local) inclui a conferência dos objetos SQL fora do diff Prisma.
 
 Procedimento de manutenção previsto em AGENTS.md, com comandos executados em `api/`:
 

@@ -8,7 +8,7 @@ Revisão inicial em `1c62719`, atualizada no encerramento da Etapa 0. O [README]
 
 - **Base utilizável na API.** O monólito Express e TypeScript usa Prisma e PostgreSQL. Dez módulos possuem implementação. O vínculo entre usuário e empresa determina o perfil. A aplicação precisa conferir a empresa de cada relação, pois uma chave estrangeira por ID não basta.
 - **Recebimento de compras.** A Etapa 0 corrigiu a confirmação parcial reproduzida em PostgreSQL. O [fluxo transacional](ARCHITECTURE.md#11-compras-e-estoque) bloqueia os produtos em ordem, valida antes de gravar e protege contra repetição.
-- **Limites atuais.** O produto aceita edição direta de saldo. As chaves de idempotência são opcionais e limitadas a operações específicas. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema não contém títulos a pagar ou receber.
+- **Limites atuais.** O produto aceita edição direta de saldo. As chaves de idempotência são opcionais e limitadas a operações específicas. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema inclui títulos a pagar e receber. Ainda não há operação financeira pela API.
 - **Prontidão.** Há testes de compras, estoque, caixa e vendas. A integração HTTP é opcional. Não há aplicação web implementada nem evidência suficiente no repositório para certificar operação em produção.
 
 ### Convenções
@@ -69,7 +69,7 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
 
 ## Fase 3. Gestão financeira
 
-**Pendente · P1** — Mostrar obrigações, direitos e liquidez do comércio.
+**Parcialmente implementado · P1** — Mostrar obrigações, direitos e liquidez do comércio.
 - **Dependências** — Fases 1 e 2 estabilizadas e perfis definidos.
 - **Conclusão** — Reproduzir saldos de títulos pelo histórico e separar realizado de previsto.
 - **Risco principal** — Duplicar venda ou recebimento.
@@ -339,15 +339,18 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 - No encerramento, a auditoria somente de leitura no desenvolvimento encontrou duas compras recebidas, quatro itens e quatro entradas compatíveis. Não identificou divergências, duplicações ou relações entre empresas distintas no recorte verificado. Não havia compras pendentes nessa fotografia.
 - Permanecem pendentes testes de carga com compras grandes. Eventuais entradas parciais antigas exigem conferência e autorização para correção.
 
-**Próxima etapa — Etapa 1 — Fundação do banco de dados do módulo Financeiro.** Pendente de autorização. Revisar o modelo de títulos e baixas, as restrições de empresa e unicidade e a estratégia de migration incremental. Preservar o histórico sem geração retroativa de títulos.
+**Etapa 1 — Fundação do banco de dados do módulo Financeiro. Concluída.** A Etapa 1.1 aplicou a nona migration no desenvolvimento local após validar o backup por restauração isolada. A geração padrão do Prisma Client, o build, a comparação das 16 tabelas comerciais e a [conferência estrutural](FINANCIAL.md#etapa-11--desenvolvimento-local) passaram. As quatro suítes em PostgreSQL descartável registraram 33 aprovações, incluindo dois agrupadores, sem falhas nem testes pulados.
 
-**Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. Títulos e baixas exigem persistência nova. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
+**Próxima etapa proposta — Etapa 2.** Categorias e contas financeiras. Definir contratos e autorização antes da implementação. Aguardar aprovação.
+
+**Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. Títulos e baixas têm modelos próprios, ainda sem serviços. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
 
 ### Ordem sugerida e critérios de aceitação
 
 1. [x] **Etapa 0.** Estabilizar o recebimento e verificar rollback, concorrência, isolamento e repetição.
 2. [ ] **Definir contrato e autorização.** Propor gestão inicial por OWNER, ADMIN e MANAGER, sujeita à validação de negócio. Especificar consulta, criação, baixa, correção e cancelamento. Negar outros perfis por padrão até decisão explícita. Validar empresa de cada referência.
-3. [ ] **Modelar títulos e baixas.** Propor direção, empresa, contraparte, valor original, vencimento, categoria e origem opcional. Registrar valor, data, método, autor e identificador de reenvio de cada baixa. Definir unicidade por empresa e operação, rejeitar reutilização com conteúdo divergente e preservar histórico de correções. Revisar migration incremental em base isolada.
+3. [x] **Etapa 1.** Modelar títulos, grupos, contas, categorias, transações e idempotência. Verificar isolamento, restrições, preservação de registros e ausência de geração retroativa nos bancos descartáveis.
+   - [x] **Etapa 1.1.** Aplicar no desenvolvimento local, validar o catálogo e confirmar a preservação dos dados sem geração retroativa de títulos.
 4. [ ] **Entregar primeiro contas a pagar, depois a receber.** Começar por títulos manuais, consulta paginada, totais por situação e filtros por contraparte e vencimento. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
 5. [ ] **Implementar baixa integral e parcial.** Travar o título dentro da transação, revalidar escopo e saldo, impedir valor não positivo ou superior ao disponível e garantir que falha tardia desfaça tudo. Propor correção por movimento compensatório com motivo e autor.
 6. [ ] **Conferir e apresentar.** Exibir previsto e realizado separadamente. No primeiro recorte, registrar liquidações externas à gaveta, com indicação explícita dessa limitação. Não lançar suprimentos ou sangrias automaticamente. Operações que retirem ou entreguem numerário na sessão exigem desenho próprio de conciliação antes da liberação.
@@ -366,7 +369,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 | Título parcialmente liquidado passa do vencimento local | Apenas o saldo restante aparece em atraso |
 | Baixa externa e venda mista no mesmo dia | Caixa físico contém apenas efeitos próprios da sessão e relatórios distinguem origens |
 
-Executar os mesmos casos aplicáveis nas duas direções. Em `api/`, verificar `npm run build` e executar as duas suítes conforme o [guia de integração segura](../README.md#integração-segura-com-postgresql). Acrescentar testes específicos do Financeiro antes de declarar os critérios atendidos. Em alterações Prisma, seguir o procedimento de [migrations](ARCHITECTURE.md#18-gerenciamento-de-migrations).
+Executar os mesmos casos aplicáveis nas duas direções. Em `api/`, verificar `npm run build` e executar as quatro suítes conforme o [guia de integração segura](FINANCIAL.md#validação-e-implantação). Acrescentar testes de serviços e HTTP do Financeiro antes de declarar os critérios atendidos. Em alterações Prisma, seguir o procedimento de [migrations](ARCHITECTURE.md#18-gerenciamento-de-migrations).
 
 ## Manutenção do roadmap
 

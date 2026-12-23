@@ -61,6 +61,8 @@ O [`api/src/app.ts`](api/src/app.ts) monta as rotas sob `/api`, habilita JSON e 
 │   │   └── utils/
 │   └── tests/
 │       ├── cash.test.ts
+│       ├── financial.test.ts
+│       ├── financialMigrations.test.ts
 │       └── purchase.test.ts
 └── apps/
     └── web/  (sem implementação)
@@ -136,6 +138,8 @@ npx prisma migrate status
 
 O schema está em `api/prisma/schema.prisma`, o histórico incremental em `api/prisma/migrations/`, e a configuração do Prisma em `api/prisma.config.ts`.
 
+A [fundação financeira](docs/FINANCIAL.md) inclui seis modelos e a nona migration, aplicada e validada no banco local de desenvolvimento na Etapa 1.1. A geração padrão do Prisma Client e o build passaram. A API ainda não expõe operações financeiras.
+
 ### Aplicação segura de migrations
 
 Antes de aplicar migrations em qualquer banco:
@@ -169,7 +173,7 @@ Após o build, o servidor compilado pode ser iniciado com:
 npm run start
 ```
 
-Execute as duas suítes em `api/` com Node.js. Não há script `npm test`.
+Execute as suítes de caixa e compras em `api/` com Node.js. Não há script `npm test`.
 
 ```sh
 node --import tsx --test tests/cash.test.ts tests/purchase.test.ts
@@ -183,6 +187,8 @@ Sem as opções de integração, o executor pula os cenários que acessam o banc
 2. Configure `DATABASE_URL` apenas no processo de teste. [purchase.test.ts](api/tests/purchase.test.ts) exige protocolo `postgresql`, endereço `127.0.0.1:56743`, banco `postgres`, consulta exata `?schema=public`, sem senha ou fragmento na URL. Confira no servidor o diretório de dados, o banco e o schema **antes** de aplicar as migrations existentes no destino temporário. A proteção da suíte só atua ao iniciar os testes.
 3. Defina `PURCHASE_INTEGRATION=1` para compras. Para executar também a integração de caixa e vendas, use `CASH_INTEGRATION=1` e respeite o destino exato verificado em [cash.test.ts](api/tests/cash.test.ts). Preserve todas as verificações dos testes.
 4. Execute o comando das duas suítes acima. Confira se nenhum cenário esperado foi pulado. Encerre a instância temporária e descarte somente os dados de teste após verificar o destino.
+
+Para incluir a fundação financeira e verificar os caminhos de instalação limpa e incremental, siga o [procedimento de testes financeiros](docs/FINANCIAL.md#validação-e-implantação). Ele exige dois bancos vazios adicionais no cluster descartável.
 
 ## Autenticação e multi-tenancy
 
