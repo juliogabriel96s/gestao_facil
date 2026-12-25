@@ -6,6 +6,7 @@ import test from "node:test";
 import db from "../src/config/database";
 
 import { registerUser, loginUser } from "../src/services/authService";
+import { testPayables } from "./payableCases";
 
 test("HTTP financeiro em PostgreSQL descartável", {
   skip: process.env.FINANCIAL_INTEGRATION !== "1",
@@ -345,4 +346,5 @@ test("HTTP financeiro em PostgreSQL descartável", {
         ? await db.financialCategory.count({ where }) : await db.financialAccount.count({ where }), 1);
     }
   });
+  await testPayables(t, call, userId);
 });

@@ -34,7 +34,7 @@ export async function listResources(resource: Resource, companyId: string, filte
   ], snapshot);
 }
 
-type Reservation = Required<Pick<Prisma.FinancialRequestUncheckedCreateInput,
+export type Reservation = Required<Pick<Prisma.FinancialRequestUncheckedCreateInput,
   "companyId" | "userId" | "operation" | "requestId" | "resourceId" | "requestFingerprint">>;
 
 export function findReservation({ companyId, operation, requestId }: Reservation) {

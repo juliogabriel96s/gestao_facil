@@ -60,9 +60,13 @@ export function validateFilters(resource: Resource, query: Record<string, unknow
   return { valid: true, data };
 }
 
+export function validRequestId(value: string | undefined): value is string {
+  return !!value && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
+}
+
 export function validateWrite(resource: Resource, action: Action, id: string | undefined,
   requestId: string | undefined, body: unknown): ValidationResult<Write> {
-  if (!requestId || !/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) {
+  if (!validRequestId(requestId)) {
     return invalid("Idempotency-Key obrigatória ou inválida.");
   }
   const status = action === "activate" || action === "deactivate";

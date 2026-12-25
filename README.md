@@ -63,6 +63,7 @@ O [`api/src/app.ts`](api/src/app.ts) monta as rotas sob `/api`, habilita JSON e 
 │       ├── cash.test.ts
 │       ├── financial.test.ts
 │       ├── financialHttp.test.ts
+│       ├── payableCases.ts
 │       ├── financialMigrations.test.ts
 │       └── purchase.test.ts
 └── apps/
@@ -217,6 +218,7 @@ A API usa o prefixo `/api`. A rota `GET /` é pública e retorna uma mensagem de
 | Vendas | `POST /api/sales`, `GET /api/sales`, `GET /api/sales/:id`, `PUT /api/sales/:id`, `PATCH /api/sales/:id/finalize`, `PATCH /api/sales/:id/cancel`, `POST /api/sales/:id/payments`, `GET /api/sales/:id/payments` |
 | Caixa | `POST /api/cash/registers`, `GET /api/cash/registers`, `POST /api/cash/open`, `GET /api/cash/current`, `POST /api/cash/withdrawals`, `POST /api/cash/supplies`, `POST /api/cash/close`, `GET /api/cash/sessions`, `GET /api/cash/sessions/:id`, `GET /api/cash/movements` |
 | [Financeiro](docs/FINANCIAL.md#etapa-2) | `/api/financial/categories` e `/api/financial/accounts`, com consulta, criação, edição e ativação ou desativação. `Idempotency-Key` obrigatória nas escritas. |
+| [Contas a pagar](docs/FINANCIAL.md#etapa-3) | `/api/financial/payables` para criar, listar, consultar, editar e cancelar títulos manuais. Etapa 3 implementada e homologada com 95 casos automatizados e oito testes manuais aprovados. Sem baixas ou integração com caixa. |
 
 Os exemplos a seguir usam `localhost:3333` e dados fictícios. Não reutilize a senha ou o segredo de demonstração fora de um ambiente local.
 

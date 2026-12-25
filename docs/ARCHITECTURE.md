@@ -124,6 +124,10 @@ Nos 12 endpoints da Etapa 2, `authMiddleware` precede `companyMiddleware`. O ví
 
 `FinancialAccount` é independente de `CashRegister` e `CashSession`. Cadastrar, editar ou desativar uma conta não movimenta dinheiro nem calcula saldo. A [homologação da Etapa 2](FINANCIAL.md#homologação-combinada) cobriu esses limites.
 
+A [Etapa 3](FINANCIAL.md#etapa-3) usa o mesmo roteador, controller e contexto empresarial. `payableValidators` valida entradas e normaliza valores e datas. `payableService` controla acesso, idempotência, cálculo do saldo exigível e dia comercial em America/Fortaleza. `payableModel` filtra FinancialEntry por empresa e PAYABLE e aplica o atraso antes da paginação. As chaves compostas preservam a empresa das relações.
+
+A transação reserva FinancialRequest, trava o título existente para edição ou cancelamento e verifica estado e histórico sob trava. Para vínculos novos, trava em modo compartilhado a categoria e depois o fornecedor até o commit. A criação manual não escreve em FinancialTransaction, estoque, compras, vendas ou caixa. A [homologação da Etapa 3](FINANCIAL.md#homologação-manual-da-etapa-3) confirmou a preservação da sessão de caixa consultada.
+
 ```mermaid
 erDiagram
     User ||--o{ Membership : possui

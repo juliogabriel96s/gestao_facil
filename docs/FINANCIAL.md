@@ -1,4 +1,4 @@
-# Financeiro — Fundação e cadastros
+# Financeiro — Fundação, cadastros e contas a pagar
 
 A [estrutura Prisma](../api/prisma/schema.prisma) e a [migration 20261223000000_financial_foundation](../api/prisma/migrations/20261223000000_financial_foundation/migration.sql) preparam contas a pagar e receber. A Etapa 1 está concluída no desenvolvimento local. A aplicação em outros ambientes exige avaliação e autorização próprias.
 
@@ -30,7 +30,7 @@ erDiagram
     FinancialTransaction o|--o| FinancialTransaction : estorna
 ```
 
-Cada tabela financeira contém `companyId` obrigatório e referência a Company. As chaves compostas incorporam a empresa em todas as associações de domínio. Os campos de autoria guardam o ID do usuário e referenciam o par já único `Membership(userId, companyId)`. Um vínculo inativado preserva a autoria. A existência do vínculo não concede permissão. A API futura deverá conferir usuário, empresa, vínculo ativos e perfil para cada ação, inclusive em consultas e reenvios.
+Cada tabela financeira contém `companyId` obrigatório e referência a Company. As chaves compostas incorporam a empresa em todas as associações de domínio. Os campos de autoria guardam o ID do usuário e referenciam o par já único `Membership(userId, companyId)`. Um vínculo inativado preserva a autoria. A existência do vínculo não concede permissão. A API financeira confere usuário, empresa, vínculo ativos e perfil para cada ação, inclusive em consultas e reenvios.
 
 As 20 chaves estrangeiras financeiras usam `RESTRICT` em exclusões e atualizações das chaves referenciadas. Por exemplo, uma venda vinculada a um título não poderá trocar de cliente sem resolver a associação. Não há exclusão em cascata de histórico financeiro. Para preservar autoria, prefira inativar o vínculo em vez de excluí-lo.
 
@@ -69,7 +69,7 @@ O saldo é derivado de original menos liquidado. Em cancelamentos, o valor exig�
 | SETTLED | Liquidado igual ao original |
 | CANCELLED | Liquidado igual a zero, com data, autor e motivo não vazio. Os demais estados proíbem esses três campos. |
 
-Emissão, vencimento e primeiro vencimento usam DATE. A API futura deverá preservar o dia civil ao converter datas Prisma e evitar deslocamentos de dia por fuso. Criação, alteração, cancelamento e operação efetiva usam TIMESTAMPTZ(3). A referência comercial inicial proposta é America/Fortaleza. Não houve alteração global de fuso. O atraso será calculado comparando o vencimento com o dia local da empresa, para títulos exigíveis com saldo positivo. Não há status OVERDUE nem cálculo implementado.
+Emissão, vencimento e primeiro vencimento usam DATE. A API de contas a pagar preserva o dia civil e calcula o atraso em America/Fortaleza, sem alterar o fuso global. Criação, alteração, cancelamento e operação efetiva usam TIMESTAMPTZ(3).
 
 ## Integridade e índices
 
@@ -267,3 +267,150 @@ A numeração abaixo é interna às suítes. No HTTP financeiro, o caso 1 cobre 
 Caixa e vendas passaram em centavos e meios eletrônicos, valores inválidos e fechamento zerado, e integração HTTP em PostgreSQL. Os ensaios de migrations passaram em gf_finance_clean e gf_finance_upgrade, incluindo os objetos SQL da fundação e as proteções de caixa.
 
 Para checar os testes no PowerShell em api/ com o TypeScript do projeto, execute `npx tsc --ignoreConfig --noEmit --types node --strict --module NodeNext --target ES2022 --esModuleInterop --skipLibCheck (Get-ChildItem tests/*.ts).FullName`.
+
+## Etapa 3
+
+**Contas a pagar manuais — implementada e homologada.** Os endpoints abaixo não criam pagamentos, baixas, estornos, parcelas ou movimentos de caixa. Não há geração automática a partir de compras, integração bancária, saldo de conta, painel ou totais consolidados.
+
+### Contrato de contas a pagar
+
+| Método | Caminho | Sucesso |
+| --- | --- | --- |
+| POST | `/api/financial/payables` | 201, mensagem e `payable` |
+| GET | `/api/financial/payables` | 200, `payables` e `pagination` |
+| GET | `/api/financial/payables/:id` | 200, `payable` |
+| PUT | `/api/financial/payables/:id` | 200, mensagem e `payable` atualizado |
+| PATCH | `/api/financial/payables/:id/cancel` | 200, mensagem e `payable` cancelado |
+
+Todas as rotas exigem usuário autenticado, empresa e vínculo ativos. OWNER e ADMIN podem executar as cinco ações. MANAGER pode usar os dois GET. CASHIER e EMPLOYEE não têm acesso. O perfil de edição de categorias da Etapa 2 continua independente. O servidor determina a empresa pelo contexto autorizado e o responsável pelo usuário da sessão.
+
+| Campo | POST | Regra |
+| --- | --- | --- |
+| `description` | obrigatório | Texto de 1 a 255 unidades UTF-16 |
+| `originalAmount` | obrigatório | String decimal de 0.01 a 9999999999.99, até dez dígitos inteiros, ponto opcional com uma ou duas casas |
+| `issueDate` | obrigatório | Data civil de emissão |
+| `dueDate` | obrigatório | Data civil igual ou posterior à emissão, inclusive no passado |
+| `categoryId` | obrigatório | Categoria PAYABLE ativa da mesma empresa |
+| `supplierId` | opcional | Fornecedor ativo da mesma empresa ou null |
+| `notes` | opcional | Texto de 1 a 2000 unidades UTF-16 ou null |
+
+Textos perdem espaços das pontas. Datas reais seguem YYYY-MM-DD, anos 0001 a 9999. A API rejeita números JSON, sinais, vírgulas, expoentes e casas excedentes para dinheiro. Usa Prisma.Decimal e devolve duas casas. Os IDs seguem o formato UUID ou CUID aceito pelos cadastros. Campos desconhecidos, inclusive `companyId`, são recusados nas escritas e nos filtros.
+
+A criação fixa PAYABLE, MANUAL, OPEN, valor liquidado zero, parcela 1 e autoria. Não há cliente, venda, compra ou grupo de parcelas. Não se exige conta financeira. A consulta inclui PAYABLE da empresa, inclusive cancelados e origens históricas de compra. Exibe a categoria e o fornecedor mesmo inativos, limitando os dados relacionados a ID, nome, situação e tipo da categoria. A autoria é identificada por ID.
+
+PUT aceita um ou mais campos da tabela. A omissão preserva o valor. Use null para remover fornecedor ou observações. O serviço valida as datas combinadas e exige atividade apenas ao criar ou trocar um vínculo. PUT e cancelamento exigem título avulso MANUAL, OPEN, sem vínculo comercial, com liquidação zero e sem qualquer transação, mesmo revertida. O cancelamento aceita apenas `reason`, texto de 1 a 500 unidades UTF-16. Grava CANCELLED, motivo, data e responsável. Preserva os demais dados históricos, incluindo os valores e a criação. Não há exclusão nem reativação.
+
+### Listagem e vencimento
+
+- `status` aceita OPEN, PARTIALLY_SETTLED, SETTLED ou CANCELLED. `origin` aceita MANUAL ou PURCHASE.
+- `categoryId` e `supplierId` filtram as relações dentro da empresa. Um ID externo válido não encontra títulos. `search` busca trecho literal da descrição, até 255 unidades UTF-16, sem distinguir caixa conforme a localidade do PostgreSQL.
+- `issueDateFrom`, `issueDateTo`, `dueDateFrom` e `dueDateTo` são limites inclusivos. Intervalos invertidos são inválidos.
+- `overdue` aceita true ou false. O serviço calcula uma vez o dia de referência em America/Fortaleza. Somente OPEN ou PARTIALLY_SETTLED com saldo positivo e vencimento anterior a esse dia estão em atraso. Vencer hoje não caracteriza atraso. Não há status OVERDUE.
+- `remainingAmount` é original menos liquidado em aberto ou parcialmente liquidado. Para CANCELLED e SETTLED é zero. Os CHECKs do banco garantem saldo positivo nos dois estados pendentes.
+- O banco combina os filtros antes de paginar e ordena por vencimento e ID crescentes. Página e contagem compartilham uma transação RepeatableRead. `page` começa em 1, `limit` padrão 20, máximo 100, deslocamento máximo 2147483647. Páginas em requisições diferentes podem refletir novas alterações.
+
+```json
+{"payables":[],"pagination":{"page":1,"limit":20,"total":0,"totalPages":0}}
+```
+
+### Concorrência, reenvios e erros
+
+POST, PUT e PATCH exigem `Idempotency-Key` no formato da Etapa 2. As operações são `payable.create`, `payable.update` e `payable.cancel`. A reserva é única por empresa, operação e chave. A impressão SHA-256 usa operação, ID quando aplicável e campos em ordem fixa, com datas e valores normalizados. Na criação, omitir os opcionais equivale a null.
+
+A reserva e a escrita compartilham uma transação. Uma falha reverte ambas. O serviço identifica reenvios antes de testar o estado do título, revalida o acesso e devolve a situação atual com o código da ação original. Outra chave no POST pode criar outra obrigação. Cancelar novamente com outra chave gera conflito.
+
+Edição e cancelamento travam o título com FOR UPDATE antes de conferir estado e histórico. Para novos vínculos, o serviço usa FOR SHARE primeiro na categoria e depois no fornecedor. Isso impede a troca de tipo ou desativação entre conferência e gravação. Escritas concorrentes seguem a ordem das travas, sem versão de cliente. Uma edição pode confirmar antes do cancelamento. Se o cancelamento vencer, a edição falha. Futuras baixas deverão coordenar a trava do mesmo título.
+
+| HTTP | Situação |
+| --- | --- |
+| 400 | Dados, campos, datas, parâmetros, ID ou chave inválidos, empresa não selecionada |
+| 401 | Autenticação ausente ou inválida |
+| 403 | Perfil insuficiente |
+| 404 | Empresa ou vínculo inacessível, título ausente, de outra empresa ou RECEIVABLE, categoria ou fornecedor ausente ou externo na escrita |
+| 409 | Categoria incompatível ou inativa, fornecedor inativo, estado ou histórico impeditivo, chave reutilizada com dados divergentes |
+| 500 | Falha interna com mensagem genérica |
+
+### Validação automatizada da Etapa 3
+
+[payableCases.ts](../api/tests/payableCases.ts) é executado pela suíte HTTP após as proteções do cluster e o login. Use os comandos da seção [Validação e implantação](#validação-e-implantação). As cinco suítes passaram em PostgreSQL 18 isolado, com as nove migrations existentes, JWT real e HTTP em loopback. O diff Prisma ficou vazio. O build, a validação Prisma e a checagem estrita dos testes passaram.
+
+| Suíte | Casos aprovados |
+| --- | ---: |
+| HTTP financeiro da Etapa 2 | 36 |
+| HTTP financeiro da Etapa 3 | 28 |
+| Fundação financeira | 16 |
+| Compras e estoque | 10 |
+| Caixa e vendas | 3 |
+| Migrations | 2 |
+| **Total individual** | **95** |
+
+O executor registrou 98 resultados com três agrupadores, zero falhas, ignorados ou cancelados. A cobertura inclui mudança de dia, cinco perfis, isolamento, rollback, reenvios e disputas entre edição, cancelamento e desativação dos vínculos. Estados históricos sem endpoints foram preparados diretamente no banco temporário. As comparações comerciais se limitam às empresas fictícias. Não houve auditoria de produção ou teste de carga.
+
+### Homologação manual da Etapa 3
+
+O responsável pelo projeto aprovou **8 de 8 testes** pela análise dos corpos JSON retornados no Insomnia. Os códigos HTTP não foram registrados manualmente. A evidência desses códigos vem dos casos automatizados equivalentes da execução anterior. Os códigos no roteiro abaixo são os resultados esperados.
+
+| Teste | Evidência observada | Resultado |
+| --- | --- | --- |
+| 1. Cadastro | “Energia da loja”, PAYABLE, MANUAL, OPEN, R$ 450,75 e vínculos esperados | Aprovado |
+| 2. Listagem e consulta | A página e a consulta individual identificaram o mesmo título | Aprovado |
+| 3. Edição parcial | Valor e saldo pendente passaram a R$ 460,25. O envio de null removeu as observações | Aprovado |
+| 4. Vencimento | O indicador de atraso refletiu as datas editadas e o filtro de vencidos encontrou o título | Aprovado |
+| 5. Reenvio | A mesma chave retornou o estado atualizado e o mesmo ID, sem duplicar o título na lista | Aprovado |
+| 6. Cancelamento | CANCELLED, valor preservado em R$ 460,25, liquidado e saldo pendente em R$ 0,00. Data, responsável e motivo registrados | Aprovado |
+| 7. Edição após cancelamento | A API recusou a edição e preservou campos e timestamps | Aprovado |
+| 8. Caixa | A única sessão consultada manteve os mesmos dados antes e depois dos testes | Aprovado |
+
+O título `27a64ca6-b40f-4e91-b036-d81d41366f99` foi cancelado pelo motivo “Despesa cadastrada incorretamente”. A tentativa posterior de edição retornou “O estado, a origem ou o histórico do título impede esta operação.”
+
+A sessão `cmxz1hxpm00031lcwe80cigmt` do Caixa 01 permaneceu CLOSED, com abertura de R$ 100,00, fechamento de R$ 180,00, valor esperado de R$ 181,80 e diferença de −R$ 1,80. Identificadores, datas, observações e responsáveis permaneceram inalterados. A verificação manual se limitou a essa sessão, sem auditoria completa das movimentações ou dos registros comerciais. Não houve teste de carga nem validação em produção.
+
+### Insomnia — roteiro reduzido da Etapa 3
+
+Use ambiente de homologação autorizado, empresa de teste, perfil OWNER ou ADMIN e categoria PAYABLE ativa. Configure `base` como `http://localhost:3333/api`. Preencha as variáveis abaixo localmente. Use uma chave nova por intenção de escrita e guarde a original para o passo 5. Omita a chave nos GET. Antes do primeiro POST, registre a resposta de `GET {{base}}/cash/sessions` para comparação.
+
+```http
+Authorization: Bearer {{jwt}}
+x-company-id: {{empresa}}
+Content-Type: application/json
+Idempotency-Key: {{chave}}
+```
+
+1. **Cadastrar.** Envie `POST {{base}}/financial/payables` com o corpo abaixo. Espere 201, guarde o ID em `titulo` e confira a empresa. Para testar um vínculo, acrescente `"supplierId": "{{fornecedor}}"` com fornecedor ativo.
+
+```json
+{
+  "description": "Energia da loja",
+  "notes": "Consumo de dezembro",
+  "originalAmount": "450.75",
+  "issueDate": "2026-12-20",
+  "dueDate": "2027-01-10",
+  "categoryId": "{{categoria}}"
+}
+```
+
+Trecho esperado da resposta de criação, sem os identificadores e demais campos variáveis.
+
+```json
+{
+  "message": "Operação realizada com sucesso.",
+  "payable": {
+    "type": "PAYABLE",
+    "origin": "MANUAL",
+    "status": "OPEN",
+    "originalAmount": "450.75",
+    "settledAmount": "0.00",
+    "remainingAmount": "450.75",
+    "issueDate": "2026-12-20",
+    "dueDate": "2027-01-10"
+  }
+}
+```
+
+2. **Listar e consultar.** Faça `GET {{base}}/financial/payables?search=Energia&page=1&limit=20` e `GET {{base}}/financial/payables/{{titulo}}`. Espere 200, confira o ID, a categoria, as datas e a paginação. Anote o total.
+3. **Editar.** Faça `PUT {{base}}/financial/payables/{{titulo}}` com nova chave e `{"originalAmount":"460.25","notes":null}`. Espere 200, mesmo ID, observações removidas e saldo de 460.25.
+4. **Conferir atraso.** Com outra chave, use o mesmo PUT com `{"issueDate":"2020-01-01","dueDate":"2020-01-02"}`. Confira 200 e `overdue: true`. Verifique o título em `GET {{base}}/financial/payables?overdue=true&search=Energia`.
+5. **Reenviar.** Repita exatamente o POST e a chave do passo 1. Espere 201, mesmo ID, valor de 460.25 e datas editadas. Repita a listagem do passo 2 e confira que o total não aumentou.
+6. **Cancelar.** Envie `PATCH {{base}}/financial/payables/{{titulo}}/cancel` com nova chave e `{"reason":"Despesa cadastrada incorretamente"}`. Espere 200, CANCELLED, saldo 0.00, atraso falso, valor original 460.25, responsável, motivo e data de cancelamento.
+7. **Bloquear edição.** Repita o PUT do passo 3 com chave inédita. Espere 409. O GET individual deve continuar retornando 200 e o registro cancelado.
+8. **Conferir caixa.** Repita `GET {{base}}/cash/sessions` e compare sessões, situação e valores com a referência inicial, sem outras operações simultâneas. Não deve haver efeito dessas escritas no caixa.
