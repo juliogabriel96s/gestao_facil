@@ -118,7 +118,11 @@ Os serviços usam `assertCompanyRole` por ação. As permissões de escrita da t
 
 O [schema Prisma](../api/prisma/schema.prisma) define as cardinalidades. O recorte abaixo omite algumas ligações de autoria e empresa para facilitar a leitura. O círculo indica participação opcional e a extremidade ramificada indica muitos registros.
 
-A [fundação financeira](FINANCIAL.md) tem diagrama próprio. As chaves compostas protegem as relações entre empresa, títulos, documentos comerciais, parcelas, contas, autoria por vínculo e transações. A API ainda não usa esses modelos. A migration não gera títulos retroativos.
+A [fundação financeira](FINANCIAL.md) tem diagrama próprio. As chaves compostas protegem as relações entre empresa, títulos, documentos comerciais, parcelas, contas, autoria por vínculo e transações. A [Etapa 2](FINANCIAL.md#etapa-2) usa FinancialCategory, FinancialAccount e FinancialRequest. Os dois cadastros compartilham financialRoutes, financialController, financialValidators, financialService e financialModel. O serviço aplica assertCompanyRole antes da validação HTTP e nas operações. O model reserva a chave, bloqueia o cadastro para edição e consulta as referências na mesma transação. A migration não gera títulos retroativos.
+
+Nos 12 endpoints da Etapa 2, `authMiddleware` precede `companyMiddleware`. O vínculo ativo determina o perfil. A empresa autorizada delimita consultas, contagens, travas e reservas. As listagens usam `RepeatableRead` para manter página e total consistentes. Em reenvios, o serviço revalida o acesso e consulta o estado atual do cadastro.
+
+`FinancialAccount` é independente de `CashRegister` e `CashSession`. Cadastrar, editar ou desativar uma conta não movimenta dinheiro nem calcula saldo. A [homologação da Etapa 2](FINANCIAL.md#homologação-combinada) cobriu esses limites.
 
 ```mermaid
 erDiagram

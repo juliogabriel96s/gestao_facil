@@ -62,6 +62,7 @@ O [`api/src/app.ts`](api/src/app.ts) monta as rotas sob `/api`, habilita JSON e 
 │   └── tests/
 │       ├── cash.test.ts
 │       ├── financial.test.ts
+│       ├── financialHttp.test.ts
 │       ├── financialMigrations.test.ts
 │       └── purchase.test.ts
 └── apps/
@@ -138,7 +139,7 @@ npx prisma migrate status
 
 O schema está em `api/prisma/schema.prisma`, o histórico incremental em `api/prisma/migrations/`, e a configuração do Prisma em `api/prisma.config.ts`.
 
-A [fundação financeira](docs/FINANCIAL.md) inclui seis modelos e a nona migration, aplicada e validada no banco local de desenvolvimento na Etapa 1.1. A geração padrão do Prisma Client e o build passaram. A API ainda não expõe operações financeiras.
+A [fundação financeira](docs/FINANCIAL.md) inclui seis modelos e a nona migration, aplicada e validada no banco local de desenvolvimento na Etapa 1.1. A geração padrão do Prisma Client e o build passaram. A [Etapa 2](docs/FINANCIAL.md#etapa-2) foi concluída com 12 endpoints de categorias e contas financeiras. A homologação combinou 67 casos automatizados aprovados e verificações manuais no Insomnia. As contas são cadastros sem saldo próprio ou movimentação de caixa.
 
 ### Aplicação segura de migrations
 
@@ -215,6 +216,7 @@ A API usa o prefixo `/api`. A rota `GET /` é pública e retorna uma mensagem de
 | Compras | `POST /api/purchases`, `GET /api/purchases`, `GET /api/purchases/:id`, `PUT /api/purchases/:id`, `PATCH /api/purchases/:id/confirm`, `PATCH /api/purchases/:id/receive`, `PATCH /api/purchases/:id/cancel`, `GET /api/purchases/:id/items` |
 | Vendas | `POST /api/sales`, `GET /api/sales`, `GET /api/sales/:id`, `PUT /api/sales/:id`, `PATCH /api/sales/:id/finalize`, `PATCH /api/sales/:id/cancel`, `POST /api/sales/:id/payments`, `GET /api/sales/:id/payments` |
 | Caixa | `POST /api/cash/registers`, `GET /api/cash/registers`, `POST /api/cash/open`, `GET /api/cash/current`, `POST /api/cash/withdrawals`, `POST /api/cash/supplies`, `POST /api/cash/close`, `GET /api/cash/sessions`, `GET /api/cash/sessions/:id`, `GET /api/cash/movements` |
+| [Financeiro](docs/FINANCIAL.md#etapa-2) | `/api/financial/categories` e `/api/financial/accounts`, com consulta, criação, edição e ativação ou desativação. `Idempotency-Key` obrigatória nas escritas. |
 
 Os exemplos a seguir usam `localhost:3333` e dados fictícios. Não reutilize a senha ou o segredo de demonstração fora de um ambiente local.
 

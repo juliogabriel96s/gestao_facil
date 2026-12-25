@@ -10,6 +10,8 @@ import supplierRoutes from "./routes/supplierRoutes";
 import purchaseRoutes from "./routes/purchaseRoutes";
 import saleRoutes from "./routes/saleRoutes";
 import cashRoutes from "./routes/cashRoutes";
+import financialRoutes from "./routes/financialRoutes";
+import type { ErrorRequestHandler } from "express";
 
 const app = express();
 
@@ -40,5 +42,14 @@ app.use("/api/suppliers", supplierRoutes);
 app.use("/api/purchases", purchaseRoutes);
 app.use("/api/sales", saleRoutes);
 app.use("/api/cash", cashRoutes);
+app.use("/api/financial", financialRoutes);
+const financialErrorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
+  if (error instanceof URIError || error?.type === "entity.parse.failed" || error?.type === "entity.too.large") {
+    res.status(400).json({ error: "Requisição inválida." });
+    return;
+  }
+  res.status(500).json({ error: "Erro interno do servidor." });
+};
+app.use("/api/financial", financialErrorHandler);
 
 export default app;

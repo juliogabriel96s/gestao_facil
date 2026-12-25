@@ -8,7 +8,7 @@ Revisão inicial em `1c62719`, atualizada no encerramento da Etapa 0. O [README]
 
 - **Base utilizável na API.** O monólito Express e TypeScript usa Prisma e PostgreSQL. Dez módulos possuem implementação. O vínculo entre usuário e empresa determina o perfil. A aplicação precisa conferir a empresa de cada relação, pois uma chave estrangeira por ID não basta.
 - **Recebimento de compras.** A Etapa 0 corrigiu a confirmação parcial reproduzida em PostgreSQL. O [fluxo transacional](ARCHITECTURE.md#11-compras-e-estoque) bloqueia os produtos em ordem, valida antes de gravar e protege contra repetição.
-- **Limites atuais.** O produto aceita edição direta de saldo. As chaves de idempotência são opcionais e limitadas a operações específicas. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema inclui títulos a pagar e receber. Ainda não há operação financeira pela API.
+- **Limites atuais.** O produto aceita edição direta de saldo. As chaves são obrigatórias nas escritas financeiras e opcionais nas operações comerciais que as aceitam. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema inclui títulos a pagar e receber. A API financeira cobre os dois cadastros.
 - **Prontidão.** Há testes de compras, estoque, caixa e vendas. A integração HTTP é opcional. Não há aplicação web implementada nem evidência suficiente no repositório para certificar operação em produção.
 
 ### Convenções
@@ -82,7 +82,7 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
   - Dependência — Títulos a pagar. Aceite — Registrar aluguel sem gerar entrada de estoque. Risco — Confundir despesa com baixa.
 - [ ] **Receitas para registrar entradas independentes** — Pendente · P1
   - Dependência — Títulos a receber. Aceite — Distinguir receita avulsa de venda já recebida. Risco — Dupla contabilização.
-- [ ] **Categorias financeiras para classificar lançamentos** — Pendente · P1
+- [x] **Categorias e contas financeiras** — Concluída a Etapa 2 · P1
   - Dependência — Empresa. Aceite — Filtrar por categoria e preservar histórico após inativação. Risco — Reclassificação indevida.
 - [ ] **Parcelamentos para dividir obrigações** — Planejado para versões futuras · P2
   - Dependência — Títulos e vencimentos. Aceite — Soma das parcelas igual ao original inclusive centavo residual. Risco — Arredondamento.
@@ -341,20 +341,35 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **Etapa 1 — Fundação do banco de dados do módulo Financeiro. Concluída.** A Etapa 1.1 aplicou a nona migration no desenvolvimento local após validar o backup por restauração isolada. A geração padrão do Prisma Client, o build, a comparação das 16 tabelas comerciais e a [conferência estrutural](FINANCIAL.md#etapa-11--desenvolvimento-local) passaram. As quatro suítes em PostgreSQL descartável registraram 33 aprovações, incluindo dois agrupadores, sem falhas nem testes pulados.
 
-**Próxima etapa proposta — Etapa 2.** Categorias e contas financeiras. Definir contratos e autorização antes da implementação. Aguardar aprovação.
+**[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
+
+**Progresso do módulo financeiro** — 3 de 13 etapas concluídas (23,1% por quantidade de etapas, sem ponderação pelo esforço). A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+
+**Etapa 3 — Contas a pagar.** Próxima etapa, ainda não iniciada. Depende de autorização.
 
 **Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. Títulos e baixas têm modelos próprios, ainda sem serviços. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
 
 ### Ordem sugerida e critérios de aceitação
 
 1. [x] **Etapa 0.** Estabilizar o recebimento e verificar rollback, concorrência, isolamento e repetição.
-2. [ ] **Definir contrato e autorização.** Propor gestão inicial por OWNER, ADMIN e MANAGER, sujeita à validação de negócio. Especificar consulta, criação, baixa, correção e cancelamento. Negar outros perfis por padrão até decisão explícita. Validar empresa de cada referência.
-3. [x] **Etapa 1.** Modelar títulos, grupos, contas, categorias, transações e idempotência. Verificar isolamento, restrições, preservação de registros e ausência de geração retroativa nos bancos descartáveis.
+2. [x] **Etapa 1.** Modelar títulos, grupos, contas, categorias, transações e idempotência. Verificar isolamento, restrições, preservação de registros e ausência de geração retroativa nos bancos descartáveis.
    - [x] **Etapa 1.1.** Aplicar no desenvolvimento local, validar o catálogo e confirmar a preservação dos dados sem geração retroativa de títulos.
+3. [x] **Etapa 2.** Implementar e homologar categorias e contas financeiras, incluindo contrato e autorização. Perfis de títulos, baixas e cancelamentos seguem pendentes.
 4. [ ] **Entregar primeiro contas a pagar, depois a receber.** Começar por títulos manuais, consulta paginada, totais por situação e filtros por contraparte e vencimento. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
 5. [ ] **Implementar baixa integral e parcial.** Travar o título dentro da transação, revalidar escopo e saldo, impedir valor não positivo ou superior ao disponível e garantir que falha tardia desfaça tudo. Propor correção por movimento compensatório com motivo e autor.
 6. [ ] **Conferir e apresentar.** Exibir previsto e realizado separadamente. No primeiro recorte, registrar liquidações externas à gaveta, com indicação explícita dessa limitação. Não lançar suprimentos ou sangrias automaticamente. Operações que retirem ou entreguem numerário na sessão exigem desenho próprio de conciliação antes da liberação.
 7. [ ] **Avaliar automação depois do núcleo.** Para compras, definir o evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente. Para vendas, manter a igualdade entre pagamentos aprovados e total na finalização. Venda a prazo exigirá decisão de produto e revisão de contratos, crédito, cancelamento e conciliação. Não criar recebíveis para vendas já quitadas nem gerar títulos retroativos sem regra aprovada.
+
+### Homologação das próximas etapas
+
+1. Planejar o escopo técnico e os critérios de aceitação.
+2. Implementar os fluxos autorizados.
+3. Automatizar os cenários de sucesso, falha, isolamento e concorrência.
+4. Executar integrações com PostgreSQL isolado.
+5. Revisar resultados, regressões e lacunas de cobertura.
+6. Homologar manualmente os principais fluxos de negócio e as lacunas, evitando repetir casos já cobertos de forma suficiente.
+7. Atualizar a documentação com resultados e limitações.
+8. Fazer commit e push mediante autorização.
 
 ### Testes de aceitação do Financeiro
 
@@ -369,7 +384,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 | Título parcialmente liquidado passa do vencimento local | Apenas o saldo restante aparece em atraso |
 | Baixa externa e venda mista no mesmo dia | Caixa físico contém apenas efeitos próprios da sessão e relatórios distinguem origens |
 
-Executar os mesmos casos aplicáveis nas duas direções. Em `api/`, verificar `npm run build` e executar as quatro suítes conforme o [guia de integração segura](FINANCIAL.md#validação-e-implantação). Acrescentar testes de serviços e HTTP do Financeiro antes de declarar os critérios atendidos. Em alterações Prisma, seguir o procedimento de [migrations](ARCHITECTURE.md#18-gerenciamento-de-migrations).
+Executar os mesmos casos aplicáveis nas duas direções. Em `api/`, verificar `npm run build` e executar as cinco suítes conforme o [guia de integração segura](FINANCIAL.md#validação-e-implantação). Acrescentar testes de serviços e HTTP dos próximos fluxos antes de declarar os critérios atendidos. Em alterações Prisma, seguir o procedimento de [migrations](ARCHITECTURE.md#18-gerenciamento-de-migrations).
 
 ## Manutenção do roadmap
 

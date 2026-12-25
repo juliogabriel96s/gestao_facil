@@ -34,6 +34,7 @@ test("HTTP com PostgreSQL isolado", { skip: process.env.CASH_INTEGRATION !== "1"
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
+  const port = address.port;
   const user = await db.user.create({ data: { name: "Teste", email: randomUUID()+"@example.test", passwordHash: "disabled" } });
   const userId = user.id;
   const token = generateToken({ userId, email: user.email });
@@ -41,7 +42,7 @@ test("HTTP com PostgreSQL isolado", { skip: process.env.CASH_INTEGRATION !== "1"
   const companyId = company.id;
   const other = await db.company.create({ data: { name: "Outra", memberships: { create: { userId, role: "CASHIER" } } } });
   async function api(path: string, body?: object, status = 200, key?: string, tenant = companyId) {
-    const res = await fetch("http://127.0.0.1:"+address.port+"/api/"+path, {
+    const res = await fetch("http://127.0.0.1:"+port+"/api/"+path, {
       method: body ? (/\/(finalize|cancel)$/.test(path) ? "PATCH" : "POST") : "GET",
       headers: { authorization: "Bearer "+token, "x-company-id": tenant, "content-type": "application/json",
         ...(key ? { "Idempotency-Key": key } : {}) },

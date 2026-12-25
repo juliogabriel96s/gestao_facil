@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -39,10 +40,11 @@ for (const database of ["gf_finance_clean", "gf_finance_upgrade"]) {
     // renomear, ocultar ou alterar migrations no repositório.
     const root = resolve(tmpdir());
     const work = mkdtempSync(join(root, "gf-migrations-"));
-    t.after(() => {
+    t.after(async () => {
       assert.equal(dirname(work), root);
       assert.ok(work.startsWith(join(root, "gf-migrations-")));
-      rmSync(work, { recursive: true });
+      // No Windows, o diretório pode ficar ocupado logo após a saída do Prisma.
+      await rm(work, { recursive: true, maxRetries: 8, retryDelay: 250 });
     });
     const migrations = join(work, "migrations");
     mkdirSync(migrations);
