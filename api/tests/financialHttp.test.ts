@@ -7,6 +7,7 @@ import db from "../src/config/database";
 
 import { registerUser, loginUser } from "../src/services/authService";
 import { testPayables } from "./payableCases";
+import { testReceivables } from "./receivableCases";
 
 test("HTTP financeiro em PostgreSQL descartável", {
   skip: process.env.FINANCIAL_INTEGRATION !== "1",
@@ -347,4 +348,5 @@ test("HTTP financeiro em PostgreSQL descartável", {
     }
   });
   await testPayables(t, call, userId);
+  await testReceivables(t, call, userId);
 });

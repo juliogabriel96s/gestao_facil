@@ -8,7 +8,7 @@ Revisão inicial em `1c62719`, atualizada no encerramento da Etapa 0. O [README]
 
 - **Base utilizável na API.** O monólito Express e TypeScript usa Prisma e PostgreSQL. Dez módulos possuem implementação. O vínculo entre usuário e empresa determina o perfil. A aplicação precisa conferir a empresa de cada relação, pois uma chave estrangeira por ID não basta.
 - **Recebimento de compras.** A Etapa 0 corrigiu a confirmação parcial reproduzida em PostgreSQL. O [fluxo transacional](ARCHITECTURE.md#11-compras-e-estoque) bloqueia os produtos em ordem, valida antes de gravar e protege contra repetição.
-- **Limites atuais.** O produto aceita edição direta de saldo. As chaves são obrigatórias nas escritas financeiras e opcionais nas operações comerciais que as aceitam. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema inclui títulos a pagar e receber. A API financeira cobre os dois cadastros e os títulos manuais a pagar.
+- **Limites atuais.** O produto aceita edição direta de saldo. As chaves são obrigatórias nas escritas financeiras e opcionais nas operações comerciais que as aceitam. Pendências de reembolso podem exigir conciliação externa. Caixa físico, pagamentos de venda e contas financeiras têm finalidades diferentes. O schema inclui títulos a pagar e receber. A API financeira cobre os dois cadastros e os títulos manuais a pagar e a receber.
 - **Prontidão.** Há testes de compras, estoque, caixa e vendas. A integração HTTP é opcional. Não há aplicação web implementada nem evidência suficiente no repositório para certificar operação em produção.
 
 ### Convenções
@@ -76,7 +76,7 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
 
 - [x] **Contas a pagar para acompanhar dívidas com fornecedores** — Títulos manuais implementados e homologados na Etapa 3 · P1
   - Dependência — Fornecedor e empresa. Aceite — Criar obrigação e consultar valor aberto por fornecedor. Risco — Duplicidade de origem.
-- [ ] **Contas a receber para acompanhar créditos de clientes** — Pendente · P1
+- [x] **Contas a receber para acompanhar créditos de clientes** — Títulos manuais implementados e homologados na Etapa 4 · P1
   - Dependência — Cliente e empresa. Aceite — Exibir crédito manual e saldo por cliente sem alterar vendas quitadas. Risco — Receita em dobro.
 - [ ] **Despesas para registrar gastos operacionais** — Pendente · P1
   - Dependência — Títulos a pagar. Aceite — Registrar aluguel sem gerar entrada de estoque. Risco — Confundir despesa com baixa.
@@ -343,13 +343,15 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — 4 de 13 etapas concluídas (30,8% por quantidade de etapas, sem ponderação pelo esforço). A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — 5 de 13 etapas concluídas e 8 restantes. Os 38,5% representam a proporção de etapas concluídas, sem ponderação pelo esforço. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
 **[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. Baixas e integração com compras permanecem pendentes.
 
-**Etapa 4 — Contas a receber.** Próxima etapa, pendente de autorização e ainda não iniciada.
+**[Etapa 4 — Contas a receber](FINANCIAL.md#etapa-4).** Implementada, testada e homologada. Passaram os 95 casos automatizados anteriores, os 30 novos e os oito testes manuais no Insomnia.
 
-**Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. O serviço de títulos manuais cobre contas a pagar. Baixas ainda não têm serviço. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
+**Etapa 5 — Liquidações financeiras.** Próxima etapa, pendente de autorização e ainda não iniciada.
+
+**Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. O serviço de títulos manuais cobre contas a pagar e a receber. Baixas ainda não têm serviço. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
 
 ### Ordem sugerida e critérios de aceitação
 
@@ -358,8 +360,8 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
    - [x] **Etapa 1.1.** Aplicar no desenvolvimento local, validar o catálogo e confirmar a preservação dos dados sem geração retroativa de títulos.
 3. [x] **Etapa 2.** Implementar e homologar categorias e contas financeiras, incluindo contrato e autorização. Perfis de títulos, baixas e cancelamentos seguem pendentes.
 4. [x] **Etapa 3.** Cadastrar, listar, consultar, editar e cancelar títulos manuais a pagar. Calcular saldo e atraso e filtrar por fornecedor e vencimento.
-5. [ ] **Etapa 4.** Contas a receber. Planejar títulos manuais, consulta paginada e filtros por contraparte e vencimento. Totais por situação continuam previstos para entrega futura. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
-6. [ ] **Implementar baixa integral e parcial.** Travar o título dentro da transação, revalidar escopo e saldo, impedir valor não positivo ou superior ao disponível e garantir que falha tardia desfaça tudo. Propor correção por movimento compensatório com motivo e autor.
+5. [x] **Etapa 4.** Contas a receber. Homologados cadastro, consulta, edição, atraso, reenvio, cancelamento e preservação do caixa. Totais por situação continuam previstos para entrega futura. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
+6. [ ] **Etapa 5 — Liquidações financeiras.** Implementar baixa integral e parcial. Travar o título dentro da transação, revalidar escopo e saldo, impedir valor não positivo ou superior ao disponível e garantir que falha tardia desfaça tudo. Propor correção por movimento compensatório com motivo e autor.
 7. [ ] **Conferir e apresentar.** Exibir previsto e realizado separadamente. No primeiro recorte, registrar liquidações externas à gaveta, com indicação explícita dessa limitação. Não lançar suprimentos ou sangrias automaticamente. Operações que retirem ou entreguem numerário na sessão exigem desenho próprio de conciliação antes da liberação.
 8. [ ] **Avaliar automação depois do núcleo.** Para compras, definir o evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente. Para vendas, manter a igualdade entre pagamentos aprovados e total na finalização. Venda a prazo exigirá decisão de produto e revisão de contratos, crédito, cancelamento e conciliação. Não criar recebíveis para vendas já quitadas nem gerar títulos retroativos sem regra aprovada.
 

@@ -128,6 +128,10 @@ A [Etapa 3](FINANCIAL.md#etapa-3) usa o mesmo roteador, controller e contexto em
 
 A transação reserva FinancialRequest, trava o título existente para edição ou cancelamento e verifica estado e histórico sob trava. Para vínculos novos, trava em modo compartilhado a categoria e depois o fornecedor até o commit. A criação manual não escreve em FinancialTransaction, estoque, compras, vendas ou caixa. A [homologação da Etapa 3](FINANCIAL.md#homologação-manual-da-etapa-3) confirmou a preservação da sessão de caixa consultada.
 
+A [Etapa 4](FINANCIAL.md#etapa-4) compartilha os componentes de títulos da Etapa 3, mantendo os arquivos `payableValidators`, `payableService` e `payableModel`. O roteador fixa PAYABLE ou RECEIVABLE. O tipo determina o vínculo aceito (fornecedor ou cliente), a origem comercial consultável (PURCHASE ou SALE), a chave da resposta e o nome da operação idempotente. Empresa e tipo restringem leituras, contagens, travas e atualizações. As 22 rotas financeiras incluem cinco de contas a receber, implementadas e homologadas. Mantivemos os nomes dos arquivos compartilhados para evitar uma refatoração sem mudança funcional durante o encerramento.
+
+O título a receber manual admite cliente ausente. Se informado ou alterado, o cliente deve estar ativo e pertencer à empresa. A ordem de bloqueio é título existente, categoria nova e cliente novo. A atualização de cliente atua sobre a própria linha. O histórico preserva vínculos inativos. Não há recebimento nem escrita em venda, caixa ou conta financeira.
+
 ```mermaid
 erDiagram
     User ||--o{ Membership : possui

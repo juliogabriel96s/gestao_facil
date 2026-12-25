@@ -1,11 +1,13 @@
 import type { RequestHandler } from "express";
 import { CompanyError } from "../services/companyService";
 import * as service from "../services/financialService";
-import * as payables from "../services/payableService";
-import { validatePayableFilters, validatePayableWrite, type PayableWrite } from "../utils/payableValidators";
+import type { FinancialEntryType } from "../generated/prisma/client";
+import * as entries from "../services/payableService";
+import { validateEntryFilters, validateEntryWrite, type EntryWrite } from "../utils/payableValidators";
 import { validId, validateFilters, validateWrite, type Resource, type Action } from "../utils/financialValidators";
 
-export function handlePayable(action: PayableWrite["action"] | "list" | "details"): RequestHandler {
+export function handleEntry(type: FinancialEntryType, action: EntryWrite["action"] | "list" | "details"): RequestHandler {
+  const field = type === "PAYABLE" ? "payable" : "receivable";
   return async (req, res) => {
     const context = req.companyContext;
     if (!context) {
@@ -13,14 +15,14 @@ export function handlePayable(action: PayableWrite["action"] | "list" | "details
       return;
     }
     try {
-      payables.authorizePayable(context, action !== "list" && action !== "details");
+      entries.authorizeEntry(context, action !== "list" && action !== "details");
       if (action === "list") {
-        const filters = validatePayableFilters(req.query);
+        const filters = validateEntryFilters(type, req.query);
         if (!filters.valid) {
           res.status(400).json({ error: "Filtros inválidos.", details: filters.errors });
           return;
         }
-        res.json(await payables.list(context, filters.data));
+        res.json(await entries.list(context, type, filters.data));
         return;
       }
       const id = req.params.id;
@@ -29,17 +31,17 @@ export function handlePayable(action: PayableWrite["action"] | "list" | "details
         return;
       }
       if (action === "details") {
-        res.json({ payable: await payables.details(context, id as string) });
+        res.json({ [field]: await entries.details(context, type, id as string) });
         return;
       }
-      const write = validatePayableWrite(action, typeof id === "string" ? id : undefined,
+      const write = validateEntryWrite(type, action, typeof id === "string" ? id : undefined,
         req.get("Idempotency-Key"), req.body);
       if (!write.valid) {
         res.status(400).json({ error: "Dados inválidos.", details: write.errors });
         return;
       }
-      const payable = await payables.save(context, write.data);
-      res.status(action === "create" ? 201 : 200).json({ message: "Operação realizada com sucesso.", payable });
+      const entry = await entries.save(context, type, write.data);
+      res.status(action === "create" ? 201 : 200).json({ message: "Operação realizada com sucesso.", [field]: entry });
     } catch (error) {
       if (error instanceof service.FinancialError || error instanceof CompanyError) {
         res.status(error.statusCode).json({ error: error.message });

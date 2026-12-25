@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { handle, handlePayable } from "../controllers/financialController";
+import { handle, handleEntry } from "../controllers/financialController";
 import { authMiddleware } from "../middlewares/authMiddleware";
 import { companyMiddleware } from "../middlewares/companyMiddleware";
 
@@ -15,10 +15,12 @@ for (const [path, resource] of [["/categories", "category"], ["/accounts", "acco
   routes.patch(path + "/:id/deactivate", handle(resource, "deactivate"));
 }
 
-routes.post("/payables", handlePayable("create"));
-routes.get("/payables", handlePayable("list"));
-routes.get("/payables/:id", handlePayable("details"));
-routes.put("/payables/:id", handlePayable("update"));
-routes.patch("/payables/:id/cancel", handlePayable("cancel"));
+for (const [path, type] of [["/payables", "PAYABLE"], ["/receivables", "RECEIVABLE"]] as const) {
+  routes.post(path, handleEntry(type, "create"));
+  routes.get(path, handleEntry(type, "list"));
+  routes.get(path + "/:id", handleEntry(type, "details"));
+  routes.put(path + "/:id", handleEntry(type, "update"));
+  routes.patch(path + "/:id/cancel", handleEntry(type, "cancel"));
+}
 
 export default routes;

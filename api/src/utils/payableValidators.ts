@@ -1,8 +1,8 @@
-import { FinancialEntryStatus, Prisma } from "../generated/prisma/client";
+import { FinancialEntryStatus, type FinancialEntryType, Prisma } from "../generated/prisma/client";
 import { validatePaginationQuery, type PaginationQuery, type ValidationResult } from "./validators";
 import { validId, validRequestId } from "./financialValidators";
 
-export interface PayableInput {
+export interface EntryInput {
   description: string;
   notes?: string | null;
   originalAmount: string;
@@ -10,18 +10,20 @@ export interface PayableInput {
   dueDate: Date;
   categoryId: string;
   supplierId?: string | null;
+  customerId?: string | null;
 }
-export type PayableWrite = { requestId: string } & (
-  | { action: "create"; data: PayableInput }
-  | { action: "update"; id: string; data: Partial<PayableInput> }
+export type EntryWrite = { requestId: string } & (
+  | { action: "create"; data: EntryInput }
+  | { action: "update"; id: string; data: Partial<EntryInput> }
   | { action: "cancel"; id: string; data: { reason: string } }
 );
-export interface PayableFilters extends PaginationQuery {
+export interface EntryFilters extends PaginationQuery {
   status?: FinancialEntryStatus;
-  origin?: "MANUAL" | "PURCHASE";
+  origin?: "MANUAL" | "PURCHASE" | "SALE";
   overdue?: boolean;
   categoryId?: string;
   supplierId?: string;
+  customerId?: string;
   search?: string;
   issueDateFrom?: Date;
   issueDateTo?: Date;
@@ -45,10 +47,10 @@ function text(value: unknown, limit: number) {
   if (normalized.length && normalized.length <= limit) return normalized;
 }
 
-const editable = ["description", "notes", "originalAmount", "issueDate", "dueDate", "categoryId", "supplierId"];
+const editable = ["description", "notes", "originalAmount", "issueDate", "dueDate", "categoryId"];
 
-export function validatePayableWrite(action: PayableWrite["action"], id: string | undefined,
-  requestId: string | undefined, body: unknown): ValidationResult<PayableWrite> {
+export function validateEntryWrite(type: FinancialEntryType, action: EntryWrite["action"], id: string | undefined,
+  requestId: string | undefined, body: unknown): ValidationResult<EntryWrite> {
   if (!validRequestId(requestId)) return invalid("Idempotency-Key ausente ou inválida.");
   if (!body || typeof body !== "object" || Array.isArray(body)) return invalid("Informe um objeto.");
   const input = body as Record<string, unknown>;
@@ -58,9 +60,10 @@ export function validatePayableWrite(action: PayableWrite["action"], id: string 
     if (!validId(id) || !reason || keys.length !== 1) return invalid("Informe apenas o motivo (até 500 caracteres).");
     return { valid: true, data: { action, id, requestId, data: { reason } } };
   }
-  if (!keys.length || keys.some(k => !editable.includes(k))) return invalid("Campos inválidos.");
+  const party = type === "PAYABLE" ? "supplierId" : "customerId";
+  if (!keys.length || keys.some(k => k !== party && !editable.includes(k))) return invalid("Campos inválidos.");
   // A ordem é fixa para a representação usada na idempotência.
-  const data: Partial<PayableInput> = {};
+  const data: Partial<EntryInput> = {};
   if (input.description !== undefined) {
     data.description = text(input.description, 255);
     if (!data.description) return invalid("Descrição inválida (até 255 caracteres).");
@@ -87,9 +90,12 @@ export function validatePayableWrite(action: PayableWrite["action"], id: string 
     if (!validId(input.categoryId)) return invalid("Categoria inválida.");
     data.categoryId = input.categoryId;
   }
-  if (input.supplierId !== undefined || action === "create") {
-    if (input.supplierId != null && !validId(input.supplierId)) return invalid("Fornecedor inválido.");
-    data.supplierId = input.supplierId ?? null;
+  const partyId = input[party];
+  if (partyId !== undefined || action === "create") {
+    if (partyId != null && !validId(partyId)) {
+      return invalid(type === "PAYABLE" ? "Fornecedor inválido." : "Cliente inválido.");
+    }
+    data[party] = partyId ?? null;
   }
   if (action === "update") {
     if (!validId(id)) return invalid("Identificador inválido.");
@@ -105,13 +111,14 @@ export function validatePayableWrite(action: PayableWrite["action"], id: string 
 }
 
 const ranges = ["issueDateFrom", "issueDateTo", "dueDateFrom", "dueDateTo"] as const;
-const filters = ["page", "limit", "status", "origin", "overdue", "categoryId", "supplierId", "search", ...ranges];
+const filters = ["page", "limit", "status", "origin", "overdue", "categoryId", "search", ...ranges];
 
-export function validatePayableFilters(query: Record<string, unknown>): ValidationResult<PayableFilters> {
+export function validateEntryFilters(type: FinancialEntryType, query: Record<string, unknown>): ValidationResult<EntryFilters> {
   const pagination = validatePaginationQuery(query);
   if (!pagination.valid) return pagination;
-  const data: PayableFilters = pagination.data;
-  if (Object.keys(query).some(k => !filters.includes(k)) || (data.page - 1) * data.limit > 2147483647) {
+  const data: EntryFilters = pagination.data;
+  const party = type === "PAYABLE" ? "supplierId" : "customerId";
+  if (Object.keys(query).some(k => k !== party && !filters.includes(k)) || (data.page - 1) * data.limit > 2147483647) {
     return invalid("Parâmetros inválidos.");
   }
   if (query.status !== undefined) {
@@ -119,8 +126,9 @@ export function validatePayableFilters(query: Record<string, unknown>): Validati
     if (!data.status) return invalid("Situação inválida.");
   }
   if (query.origin !== undefined) {
-    if (query.origin !== "MANUAL" && query.origin !== "PURCHASE") return invalid("Origem inválida.");
-    data.origin = query.origin;
+    const commercial = type === "PAYABLE" ? "PURCHASE" : "SALE";
+    if (query.origin !== "MANUAL" && query.origin !== commercial) return invalid("Origem inválida.");
+    data.origin = query.origin === "MANUAL" ? "MANUAL" : commercial;
   }
   if (query.overdue !== undefined) {
     if (query.overdue !== "true" && query.overdue !== "false") return invalid("Indicador de atraso inválido.");
@@ -130,7 +138,7 @@ export function validatePayableFilters(query: Record<string, unknown>): Validati
     data.search = text(query.search, 255);
     if (!data.search) return invalid("Busca inválida.");
   }
-  for (const field of ["categoryId", "supplierId"] as const) {
+  for (const field of ["categoryId", party] as const) {
     const id = query[field];
     if (id === undefined) continue;
     if (!validId(id)) return invalid("Identificador inválido.");

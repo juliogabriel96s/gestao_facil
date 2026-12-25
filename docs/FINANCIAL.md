@@ -1,4 +1,4 @@
-# Financeiro — Fundação, cadastros e contas a pagar
+# Financeiro — Fundação, cadastros e títulos a pagar e a receber
 
 A [estrutura Prisma](../api/prisma/schema.prisma) e a [migration 20261223000000_financial_foundation](../api/prisma/migrations/20261223000000_financial_foundation/migration.sql) preparam contas a pagar e receber. A Etapa 1 está concluída no desenvolvimento local. A aplicação em outros ambientes exige avaliação e autorização próprias.
 
@@ -414,3 +414,128 @@ Trecho esperado da resposta de criação, sem os identificadores e demais campos
 6. **Cancelar.** Envie `PATCH {{base}}/financial/payables/{{titulo}}/cancel` com nova chave e `{"reason":"Despesa cadastrada incorretamente"}`. Espere 200, CANCELLED, saldo 0.00, atraso falso, valor original 460.25, responsável, motivo e data de cancelamento.
 7. **Bloquear edição.** Repita o PUT do passo 3 com chave inédita. Espere 409. O GET individual deve continuar retornando 200 e o registro cancelado.
 8. **Conferir caixa.** Repita `GET {{base}}/cash/sessions` e compare sessões, situação e valores com a referência inicial, sem outras operações simultâneas. Não deve haver efeito dessas escritas no caixa.
+
+## Etapa 4
+
+**Contas a receber implementadas, testadas e homologadas.** O módulo passou a oferecer 22 endpoints financeiros, cinco deles para recebíveis manuais.
+
+### Contrato de contas a receber
+
+| Método | Caminho | Sucesso |
+| --- | --- | --- |
+| POST | `/api/financial/receivables` | 201, `message` e `receivable` |
+| GET | `/api/financial/receivables` | 200, `receivables` e `pagination` |
+| GET | `/api/financial/receivables/:id` | 200, `receivable` |
+| PUT | `/api/financial/receivables/:id` | 200, `message` e `receivable` atualizado |
+| PATCH | `/api/financial/receivables/:id/cancel` | 200, `message` e `receivable` cancelado |
+
+Todas as ações exigem usuário autenticado e ativo, empresa ativa e vínculo ativo. OWNER e ADMIN podem executar as cinco operações. MANAGER pode executar apenas os GET. CASHIER e EMPLOYEE não têm acesso. As consultas e escritas usam a empresa do contexto e a direção RECEIVABLE definida pela rota.
+
+O POST exige `description`, `originalAmount`, `issueDate`, `dueDate` e `categoryId`. Aceita `customerId` e `notes` opcionais. O servidor define a autoria e cria um FinancialEntry MANUAL, OPEN, de parcela 1, com liquidado zero e sem fornecedor, compra, venda, grupo ou cancelamento. Campos desconhecidos e protegidos são recusados. Não envie `companyId` nem `supplierId` no corpo ou nos filtros.
+
+- **Texto.** Espaços das pontas são removidos. Descrição, observações e motivo têm limites de 255, 2000 e 500 unidades UTF-16, respectivamente. Texto informado deve ser não vazio.
+- **Valor.** String decimal positiva, de 0.01 a 9999999999.99, com até dez dígitos inteiros e até duas casas separadas por ponto. Números JSON, vírgula, expoente, valores não finitos e precisão excedente são inválidos. Prisma.Decimal mantém a precisão e a resposta usa duas casas.
+- **Datas.** Datas civis reais YYYY-MM-DD, inclusive anos bissextos, sem deslocamento de fuso. O vencimento pode ter passado e deve ser igual ou posterior à emissão. O serviço calcula uma referência por consulta em America/Fortaleza.
+- **Vínculos.** A categoria deve ser RECEIVABLE ativa. Cliente opcional deve estar ativo. Ambos pertencem à empresa. A resposta inclui os campos do título, IDs de autoria, timestamps, categoria resumida e `customer` com id, name e active ou null. Vínculos históricos inativos podem permanecer quando não mudam.
+- **Saldo.** Em OPEN e PARTIALLY_SETTLED, `remainingAmount` é original menos liquidado. Em SETTLED e CANCELLED é 0.00. Apenas saldo pendente positivo com vencimento anterior a hoje indica `overdue: true`. Os dois campos são calculados na consulta.
+- **Alterações.** PUT exige pelo menos um dos campos do cadastro, valida as datas finais e permite null para remover cliente ou observações. PATCH aceita somente `reason`. Ambas as ações exigem título MANUAL, OPEN, liquidado zero, sem transações, compra, venda ou grupo de parcelas. O cancelamento registra autor, data e motivo, preservando valor e histórico. Não há exclusão nem reativação.
+
+GET de coleção aceita `status` (OPEN, PARTIALLY_SETTLED, SETTLED ou CANCELLED), `origin` (MANUAL ou SALE), `categoryId`, `customerId`, `overdue` (true ou false), `search` (trecho literal da descrição até 255 unidades UTF-16), `issueDateFrom`, `issueDateTo`, `dueDateFrom`, `dueDateTo`, `page` e `limit`. Intervalos inclusivos não admitem inversão. A consulta aplica os filtros no banco antes da paginação e ordena por vencimento e ID crescentes. Página e contagem usam RepeatableRead. Exemplo sem resultados com os padrões de paginação (limite máximo 100).
+
+```json
+{"receivables":[],"pagination":{"page":1,"limit":20,"total":0,"totalPages":0}}
+```
+
+### Segurança e concorrência dos recebíveis
+
+A chave é obrigatória em cada escrita e segue o formato da Etapa 2. FinancialRequest separa empresa, operação (`receivable.create`, `receivable.update` ou `receivable.cancel`) e chave. O fingerprint inclui operação, ID quando aplicável e corpo normalizado em ordem fixa. As operações de contas a pagar continuam independentes. Reenvios equivalentes revalidam o acesso e retornam o estado atual sem nova escrita ou alteração dos timestamps. Uma nova chave de criação pode gerar outro título.
+
+A reserva e a escrita são atômicas. Após reservar, o serviço trava o título existente por empresa, direção e ID com FOR UPDATE, verifica estado e histórico e trava os novos vínculos com FOR SHARE na ordem categoria e cliente. A desativação concorrente aguarda ou é observada antes da escrita. O cadastro de clientes atualiza a própria linha, sem travar o título na ordem inversa. Falhas revertem a reserva. Não existe controle de versão do cliente. Edições concorrentes seguem a ordem das travas.
+
+HTTP 400 cobre entrada, chave ou seleção de empresa inválida. 401 indica falha de autenticação e 403 perfil insuficiente. 404 cobre empresa inacessível, vínculo inativo, título ausente, externo ou PAYABLE e novos vínculos ausentes ou externos. 409 indica conflito de chave, estado, histórico, categoria incompatível ou vínculo inativo no cadastro do título. Falhas internas usam 500 genérico.
+
+### Verificação automatizada da Etapa 4
+
+A suíte [financialHttp.test.ts](../api/tests/financialHttp.test.ts) executa [receivableCases.ts](../api/tests/receivableCases.ts) após verificar o cluster. Os 95 casos anteriores e os 30 novos passaram em PostgreSQL 18 descartável com JWT e HTTP reais. O executor registrou 128 resultados, incluindo três agrupadores. Foram 125 casos individuais, zero falhas, ignorados ou cancelados. A distribuição foi caixa e vendas (3), compras e estoque (10), fundação (16), HTTP financeiro (36 de cadastros, 28 de contas a pagar e 30 de contas a receber) e migrations (2).
+
+Build, Prisma e tipagem estrita passaram. As nove migrations existentes foram verificadas em instalação limpa e atualização incremental, com diff estrutural vazio. A cobertura inclui os cinco perfis, duas empresas, limites monetários e de calendário, reenvios, rollback, concorrência e preservação de registros relacionados. Estados sem endpoints públicos foram preparados em fixtures. As comparações comerciais se limitam aos dados fictícios. Não houve teste de carga ou execução em produção.
+
+O filtro SALE permite consultar histórico. A etapa não gera recebíveis a partir de vendas, recebimentos, baixas, estornos, parcelamentos, juros, renegociação ou movimentações de contas e caixa.
+
+### Homologação manual da Etapa 4
+
+O responsável pelo projeto aprovou **8 de 8 testes no Insomnia** com base nas respostas JSON. As evidências manuais não registram os códigos HTTP. Os códigos esperados no roteiro têm cobertura automatizada equivalente na execução técnica anterior. Os testes automatizados usaram bancos descartáveis e preservaram o banco de desenvolvimento.
+
+| Teste | Evidência observada | Resultado |
+| --- | --- | --- |
+| 1. Cadastro | “Recebimento de cliente” foi criado como RECEIVABLE, MANUAL e OPEN na categoria “Vendas a prazo”, com cliente, vínculos e campos protegidos corretos. Valor e saldo de R$ 350,75, liquidado de R$ 0,00. Emissão em 20/12/2026 e vencimento em 15/01/2027, sem atraso na consulta inicial. | Aprovado |
+| 2. Listagem e consulta | O filtro por descrição e cliente retornou um título na página 1, limite 20, total 1 e uma página. A consulta individual confirmou IDs, valores, vínculos e timestamps. | Aprovado |
+| 3. Edição parcial | Valor e saldo passaram a R$ 360,25 e as observações ficaram nulas. O título continuou OPEN com liquidado zero, mesma data de criação e demais campos preservados. | Aprovado |
+| 4. Vencimento | Emissão em 01/01/2020 e vencimento em 02/01/2020 resultaram em `overdue: true`. O filtro de atraso combinado com cliente encontrou o título aberto com saldo de R$ 360,25. | Aprovado |
+| 5. Reenvio | O POST original com a mesma chave devolveu o mesmo ID, valor atualizado, observações nulas, datas editadas e atraso verdadeiro. Criação e atualização permaneceram iguais. A lista filtrada manteve total 1. | Aprovado |
+| 6. Cancelamento | O administrador autenticado cancelou pelo motivo “Receita cadastrada incorretamente”. O título passou a CANCELLED sem atraso, com valor original de R$ 360,25, liquidado e saldo de R$ 0,00. O sistema registrou data e responsável e preservou ID, autoria, categoria e cliente. | Aprovado |
+| 7. Bloqueio de edição | A API recusou a alteração para R$ 500,00. A consulta posterior confirmou o estado cancelado, os mesmos valores e todos os campos preservados, inclusive criação, cancelamento e atualização. | Aprovado |
+| 8. Caixa | Antes e depois, `GET /api/cash/sessions` retornou uma sessão CLOSED com abertura de R$ 100,00, fechamento de R$ 180,00, esperado de R$ 181,80 e diferença de −R$ 1,80. IDs, responsáveis, observações, timestamps e paginação permaneceram iguais. | Aprovado |
+
+A tentativa de edição após o cancelamento retornou “O estado, a origem ou o histórico do título impede esta operação.” A verificação manual do caixa se limitou à sessão consultada. Não houve auditoria integral do banco ou das movimentações, teste de carga ou validação em produção.
+
+### Insomnia — roteiro da Etapa 4
+
+Use uma empresa de homologação autorizada e perfil OWNER ou ADMIN. Defina `{{base}}` como `http://localhost:3333/api`. Use uma categoria RECEIVABLE ativa e um cliente ativo da mesma empresa. Guarde as variáveis no Insomnia. Use as mesmas credenciais e empresa durante o roteiro.
+
+**Cabeçalhos de leitura (L)**
+
+```http
+Authorization: Bearer {{jwt}}
+x-company-id: {{empresa}}
+```
+
+**Cabeçalhos de escrita (E)** incluem os dois de leitura e os seguintes.
+
+```http
+Content-Type: application/json
+Idempotency-Key: {{chave}}
+```
+
+Use valores inéditos para K1 a K5. Repita K1 apenas no teste 5. GET não usa corpo nem chave. Execute uma requisição por vez.
+
+**Antes do teste 1**, faça `GET {{base}}/cash/sessions` com L. Espere 200 e guarde a resposta localmente para comparação no teste 8. Registre IDs, datas, responsáveis, observações, status, totais e valores. Evite operações paralelas durante a comparação.
+
+1. **Cadastro.** `POST {{base}}/financial/receivables` com E e K1. Guarde o corpo original, a chave e o ID retornado em `{{titulo}}`.
+
+```json
+{
+  "description": "Recebimento de cliente",
+  "notes": "Receita cadastrada manualmente",
+  "originalAmount": "350.75",
+  "issueDate": "2026-12-20",
+  "dueDate": "2027-01-15",
+  "categoryId": "{{categoria}}",
+  "customerId": "{{cliente}}"
+}
+```
+
+Espere 201, a empresa e os vínculos corretos. Trecho esperado antes ou no dia do vencimento (após essa data o indicador muda).
+
+```json
+{
+  "message": "Operação realizada com sucesso.",
+  "receivable": {
+    "type": "RECEIVABLE",
+    "origin": "MANUAL",
+    "status": "OPEN",
+    "originalAmount": "350.75",
+    "settledAmount": "0.00",
+    "remainingAmount": "350.75",
+    "overdue": false
+  }
+}
+```
+
+2. **Consultar.** `GET {{base}}/financial/receivables?search=Recebimento&customerId={{cliente}}&page=1&limit=20` e depois `GET {{base}}/financial/receivables/{{titulo}}`, ambos com L. Espere 200, mesmo título e dados. Percorra as páginas se necessário e anote pagination.total.
+3. **Editar.** `PUT {{base}}/financial/receivables/{{titulo}}` com E, K2 e `{"originalAmount":"360.25","notes":null}`. Espere 200, mesmo ID e createdAt, notes nulo, original e saldo 360.25, cliente preservado.
+4. **Verificar atraso.** `PUT {{base}}/financial/receivables/{{titulo}}` com E, K3 e `{"issueDate":"2020-01-01","dueDate":"2020-01-02"}`. Espere 200 e overdue verdadeiro. Faça `GET {{base}}/financial/receivables?overdue=true&customerId={{cliente}}` com L e confira 200 e o ID na lista. Guarde updatedAt.
+5. **Reenviar.** `POST {{base}}/financial/receivables` com E, K1 e corpo exato do passo 1. Espere 201, mesmo ID, valor 360.25, datas editadas e updatedAt preservado. Repita o GET de coleção do passo 2 com L. Espere 200, total inalterado e apenas uma ocorrência do ID.
+6. **Cancelar.** `PATCH {{base}}/financial/receivables/{{titulo}}/cancel` com E, K4 e `{"reason":"Receita cadastrada incorretamente"}`. Espere 200, CANCELLED, original 360.25, liquidado e saldo 0.00, overdue falso, motivo, data e responsável. Guarde a resposta.
+7. **Conferir bloqueio.** `PUT {{base}}/financial/receivables/{{titulo}}` com E, K5 e `{"originalAmount":"500.00"}`. Espere 409. Depois faça `GET {{base}}/financial/receivables/{{titulo}}` com L. Espere 200 e os mesmos campos e timestamps do título cancelado.
+8. **Comparar caixa.** `GET {{base}}/cash/sessions` com L. Espere 200 e compare a sessão e os valores com a referência inicial. Registre resultados e códigos HTTP sem divulgar cabeçalhos sensíveis.
