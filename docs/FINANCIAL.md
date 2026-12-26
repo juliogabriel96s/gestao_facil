@@ -542,7 +542,7 @@ Espere 201, a empresa e os vínculos corretos. Trecho esperado antes ou no dia d
 
 ## Etapa 5
 
-**Etapa 5 oficialmente encerrada.** O módulo possui 26 endpoints financeiros. As etapas 6 a 12 continuam pendentes no [roadmap](ROADMAP.md#próximas-tarefas--financeiro).
+**Etapa 5 oficialmente encerrada.** Ao final da etapa, o módulo possuía 26 endpoints financeiros.
 
 | Método e caminho | Sucesso |
 | --- | --- |
@@ -615,7 +615,7 @@ OPEN começa em zero. Uma baixa até o saldo disponível soma ao liquidado e pre
 
 A chave identifica uma operação por empresa. O fingerprint inclui operação, título, valor normalizado, conta, método e notas normalizadas. Reenvie a mesma chave e conteúdo após perda de resposta. O retorno 201 identifica a mesma transação e traz o estado atual do título, inclusive após quitação ou desativação da conta. Outra chave representa uma nova intenção. Falhas antes do commit liberam a chave.
 
-Nenhum saldo bancário é atualizado. Não há alteração de caixa, vendas, compras ou estoque. Cartões não criam parcelas, taxas ou recebíveis. Não há estorno via API, conciliação, juros, descontos, transferências ou integração comercial automática.
+Nenhum saldo bancário é atualizado. Não há alteração de caixa, vendas, compras ou estoque. Cartões não criam parcelas, taxas ou recebíveis. A [Etapa 6](#etapa-6) adiciona o estorno integral por transação. Não há conciliação, juros, descontos, transferências ou integração comercial automática.
 
 ### Verificação automatizada da Etapa 5
 
@@ -725,3 +725,154 @@ Execute uma requisição por vez com OWNER ou ADMIN em empresa de homologação.
 | 11. Conferir título | `GET {{f}}/receivables/{{r}}` | L | — | 200. Mesmo ID, SETTLED, original e liquidado 100.00, saldo 0.00, cancelledAt nulo. |
 | 11. Conferir histórico | `GET {{f}}/receivables/{{r}}/transactions?page=1&limit=20` | L | — | 200. pagination.total 2. Compare IDs e valores de {{t4}} 75.00 e {{t3}} 25.00. |
 | 12. Comparar caixa | `GET {{base}}/cash/current?cashRegisterId={{caixa}}` | L | — | 200. Mesma sessão e status. Todos os campos de totals devem coincidir com o passo 1. |
+
+## Etapa 6
+
+**Etapa 6 oficialmente encerrada.** A API financeira possui 28 endpoints. O [roadmap](ROADMAP.md#próximas-tarefas--financeiro) registra 7 de 13 etapas concluídas (53,8% por quantidade de etapas). A Etapa 7, de parcelamentos financeiros, ainda não foi iniciada.
+
+| Método e URL | Resultado |
+| --- | --- |
+| POST /api/financial/payables/:id/transactions/:transactionId/reverse | 201 com transaction e payable |
+| POST /api/financial/receivables/:id/transactions/:transactionId/reverse | 201 com transaction e receivable |
+
+Use o ID do título em `:id` e o ID da liquidação original em `:transactionId`. A rota fixa a direção. A empresa e o responsável vêm do contexto autorizado. OWNER e ADMIN podem estornar e consultar. MANAGER só consulta. CASHIER e EMPLOYEE não têm acesso. Empresa e vínculo precisam estar ativos, inclusive no replay.
+
+### Contrato do estorno
+
+Envie `Authorization: Bearer {{token}}`, `x-company-id: {{empresa}}`, `Content-Type: application/json` e `Idempotency-Key: {{chave}}`. A chave aceita de 1 a 128 caracteres ASCII entre letras, números e `._:-`. O único campo permitido é reason. O texto precisa ter de 1 a 500 unidades UTF-16 após remover espaços das extremidades. Não envie parâmetros de consulta.
+
+```json
+{"reason":"Pagamento registrado incorretamente"}
+```
+
+Exemplo resumido de resposta 201. O título usa a mesma representação completa do GET individual e a transação inclui os dados públicos da conta e do responsável.
+
+```json
+{
+  "message": "Operação realizada com sucesso.",
+  "transaction": {
+    "id": "{{estorno}}", "companyId": "{{empresa}}", "financialEntryId": "{{p}}",
+    "type": "REVERSAL", "amount": "60.00", "paymentMethod": "PIX",
+    "financialAccountId": "{{conta}}", "userId": "{{autor}}",
+    "transactionDate": "2026-12-26T15:00:00.100Z", "createdAt": "2026-12-26T15:00:00.000Z",
+    "reversalOfId": "{{p60}}", "reversalOfType": "SETTLEMENT",
+    "reason": "Pagamento registrado incorretamente", "notes": null,
+    "account": {"id":"{{conta}}","name":"Banco","type":"BANK","active":false},
+    "user": {"id":"{{autor}}","name":"Gestor"}
+  },
+  "payable": {
+    "id": "{{p}}", "originalAmount": "100.00", "settledAmount": "40.00",
+    "remainingAmount": "60.00", "status": "PARTIALLY_SETTLED", "overdue": true
+  }
+}
+```
+
+| HTTP | Situação |
+| --- | --- |
+| 201 | Novo estorno ou replay válido |
+| 400 | Corpo, campos, parâmetros, contexto obrigatório ou chave ausentes ou inválidos |
+| 401 | Autenticação ausente ou inválida |
+| 403 | Perfil sem autorização |
+| 404 | Empresa ou vínculo indisponível, título ou transação inexistente ou fora do escopo da rota |
+| 409 | Título cancelado, baixa já estornada, tentativa de estornar REVERSAL, saldo ou histórico inconsistente, chave reutilizada com dados diferentes |
+| 500 | Erro interno com mensagem genérica |
+
+### Efeito financeiro e histórico
+
+Cada estorno corrige uma única liquidação integralmente. A nova transação imutável herda empresa, título, conta, método e valor positivo da baixa. O servidor registra o instante e o autor do estorno. A baixa original permanece intacta. Conta, categoria, cliente ou fornecedor inativados depois da baixa não impedem a correção. Novas liquidações continuam exigindo conta ativa.
+
+O serviço confere o líquido do histórico (SETTLEMENT menos REVERSAL) contra settledAmount sob trava. Divergências bloqueiam a operação sem reparo automático. O cálculo usa Prisma.Decimal e a resposta mantém duas casas. De PARTIALLY_SETTLED ou SETTLED, o estorno reduz o liquidado pelo valor integral da baixa. O saldo pendente é o original menos o novo liquidado. Zero liquidado resulta em OPEN, valor intermediário em PARTIALLY_SETTLED e quitação em SETTLED. Emissão, vencimento e original permanecem iguais. O atraso volta a depender do saldo positivo e do vencimento anterior ao dia atual em America/Fortaleza.
+
+Um título reaberto admite uma nova liquidação independente. O histórico ainda impede edição e cancelamento direto. Os mesmos GETs de detalhes e histórico da Etapa 5 exibem as duas espécies de transação, sem ocultar a baixa estornada. A página e a contagem compartilham um snapshot, com ordenação por transactionDate DESC e id DESC. Somar todos os valores positivos confundiria movimento bruto com líquido.
+
+A [estratégia de concorrência](ARCHITECTURE.md#estornos-financeiros) mantém a reserva, o estorno e a atualização do título na mesma transação. Reenvie a mesma chave, título, liquidação e motivo normalizado após perda de resposta. O replay devolve o estorno original e o título atual, mesmo após outra baixa ou desativação da conta. Outra chave não autoriza um segundo estorno da mesma liquidação.
+
+A operação registra uma correção financeira interna. Não devolve dinheiro pelo banco, não movimenta o caixa operacional e não altera compras, vendas, pagamentos comerciais ou estoque. Estorno parcial, estorno de estorno, exclusão, saldo próprio da conta, parcelamento e integrações futuras permanecem fora do escopo.
+
+### Verificação automatizada da Etapa 6
+
+Na implementação, a execução final das cinco suítes em PostgreSQL 18 descartável aprovou **221 casos individuais**. Foram 171 regressões e 50 casos novos em [reversalCases.ts](../api/tests/reversalCases.ts), 25 por direção. O executor contou 224 resultados com três agrupadores, zero falhas, ignorados ou cancelados. Na primeira rodada, uma comparação de registros da outra empresa falhou por ordem indefinida. A correção ordenou as consultas do teste por ID e a suíte inteira foi repetida em cluster novo. A suíte completa não foi reexecutada no encerramento documental.
+
+Cada direção exercitou sete disputas HTTP simultâneas. Foram testados dois estornos da mesma baixa com chaves iguais e diferentes, estornos de baixas distintas, estorno com liquidação, edição, cancelamento e desativação da conta. Gatilhos temporários restritos às fixtures induziram falhas após reserva, lançamento, atualização e na confirmação diferida. As verificações compararam título e histórico, conferiram a ausência da reserva e reutilizaram a chave. No total, foram 14 cenários de concorrência e 8 de rollback.
+
+Build, validação Prisma e tipagem estrita passaram. As nove migrations existentes passaram por instalação limpa e atualização incremental, com conferência direta dos objetos SQL e diff estrutural vazio no banco temporário principal. Para reprodução, siga a [preparação isolada](#validação-e-implantação) e os [comandos da Etapa 5](#verificação-automatizada-da-etapa-5). A suíte HTTP inclui automaticamente os novos casos. A validação não abrange carga ou produção.
+
+### Homologação manual da Etapa 6
+
+O responsável pelo projeto aprovou **15 de 15 cenários** com base nas respostas do Insomnia. Os códigos HTTP numéricos não foram informados em todas as respostas. Os códigos no contrato e no roteiro de reprodução são os esperados pela API.
+
+| Cenário aprovado | Resultado observado |
+| --- | --- |
+| 1. Caixa inicial | Uma sessão fechada serviu de referência para a comparação final. |
+| 2. Despesa inicial | A consulta do título e do histórico confirmou os pagamentos de R$ 40,00 e R$ 60,00. |
+| 3. Estorno de R$ 60,00 | O pagamento foi estornado e a despesa voltou a ter saldo pendente. |
+| 4. Histórico | As duas liquidações originais permaneceram no histórico junto ao estorno. |
+| 5. Reenvio | A mesma chave e os mesmos dados retornaram o estorno original sem repetir seu efeito. |
+| 6. Duplicidade | Outra chave não permitiu estornar a mesma baixa novamente. |
+| 7. Estorno de R$ 40,00 | A despesa voltou a OPEN com R$ 100,00 pendentes. |
+| 8. Título reaberto | O histórico impediu edição e cancelamento direto. |
+| 9. Receita inicial | A consulta do título e do histórico confirmou recebimentos de R$ 25,00 e R$ 75,00. |
+| 10. Estorno de R$ 75,00 | Restaram R$ 25,00 recebidos e R$ 75,00 pendentes. |
+| 11. Estorno de R$ 25,00 | A receita voltou a OPEN com R$ 100,00 pendentes. |
+| 12. Estorno de estorno | A tentativa de estornar uma REVERSAL foi recusada. |
+| 13. Nova liquidação | Um novo pagamento de R$ 40,00 foi registrado na despesa reaberta. |
+| 14. Conferência final | Os históricos dos dois títulos coincidiram com os saldos apresentados. |
+| 15. Caixa final | A sessão consultada manteve os dados do cenário 1. |
+
+**Saldos finais dos títulos de homologação**
+
+| Indicador | Conta a pagar | Conta a receber |
+| --- | ---: | ---: |
+| Valor original | R$ 100,00 | R$ 100,00 |
+| Liquidações brutas | R$ 140,00 | R$ 100,00 |
+| Total estornado | R$ 100,00 | R$ 100,00 |
+| Liquidado líquido | R$ 40,00 | R$ 0,00 |
+| Saldo pendente | R$ 60,00 | R$ 100,00 |
+| Status | PARTIALLY_SETTLED | OPEN |
+| Liquidações | 3 | 2 |
+| Estornos | 2 | 2 |
+| Transações | 5 | 4 |
+| Diferença entre histórico líquido e título | R$ 0,00 | R$ 0,00 |
+
+Nos dois títulos, as nove transações preservaram cinco liquidações e quatro estornos. Não foram identificadas duplicidades, alterações indevidas nos registros originais ou divergências entre histórico e saldo.
+
+**Caixa físico nos cenários 1 e 15**
+
+A única sessão consultada permaneceu CLOSED, com abertura de R$ 100,00, fechamento esperado de R$ 181,80 e fechamento informado de R$ 180,00. A diferença de −R$ 1,80 já existia antes da Etapa 6 e permaneceu igual. Identificadores, timestamps, responsáveis e observações também foram preservados. Essa comparação manual ficou restrita à sessão consultada e não abrangeu uma auditoria independente das tabelas comerciais.
+
+### Insomnia — roteiro da Etapa 6
+
+O roteiro exige títulos nas condições iniciais descritas. Para uma nova rodada, use outros títulos de teste equivalentes e preserve os registros homologados acima.
+
+Execute uma requisição por vez em homologação com OWNER ou ADMIN. Use os dois títulos de teste preservados da Etapa 5. Se os saldos, vínculos ou históricos iniciais divergirem, pare antes da escrita correspondente. As operações aprovadas persistem e o roteiro altera esses títulos. Para repetir uma operação enviada, mantenha a chave e o corpo originais.
+
+- `{{base}}` representa `http://localhost:3333/api`. Defina `{{p}}` e `{{r}}` como IDs dos títulos a pagar e a receber, e `{{conta}}` como ID de uma conta financeira ativa da mesma empresa.
+- **L** usa `Authorization: Bearer {{token}}` e `x-company-id: {{empresa}}`. **E** usa L mais `Content-Type: application/json` e `Idempotency-Key` com o placeholder da linha. Defina uma chave inédita por placeholder distinto. Só os passos 3 e 5 repetem a chave.
+- Nas consultas iniciais, guarde os IDs das transações SETTLEMENT pelos valores, sem depender da posição. Em cada estorno 201, confira novo ID, REVERSAL, valor positivo integral, conta e método originais, empresa, título, reversalOfId, reversalOfType SETTLEMENT, motivo, autor autenticado e data do servidor. Compare os títulos com a referência inicial, incluindo original de 100.00, datas civis e vínculos. Com saldo positivo, overdue depende da data em Fortaleza.
+- Cada linha traz o critério de aprovação e o HTTP **esperado**. Os pares de valores indicam liquidado e pendente em reais. Confira os históricos em ordem decrescente de data e ID. Registre os resultados sem copiar credenciais.
+
+| Cenário e objetivo | Método e URL | Headers | Corpo JSON | HTTP e conferência |
+| --- | --- | --- | --- | --- |
+| 1. Registrar caixa | `GET {{base}}/cash/sessions` | L | — | 200. Salve sessão, status, abertura, esperado, fechamento, diferença, responsáveis, datas e paginação. |
+| 2. Conferir despesa | `GET {{base}}/financial/payables/{{p}}` | L | — | 200. payable SETTLED, 100.00 / 0.00. |
+| 2. Identificar pagamentos | `GET {{base}}/financial/payables/{{p}}/transactions` | L | — | 200. Dois SETTLEMENT sem estornos. Guarde {{p40}} e {{p60}} para 40.00 e 60.00. |
+| 3. Estornar 60.00 | `POST {{base}}/financial/payables/{{p}}/transactions/{{p60}}/reverse` | E `{{k3}}` | `{"reason":"Correção de lançamento de teste"}` | 201. Guarde o estorno e a resposta. PARTIALLY_SETTLED, 40.00 / 60.00. |
+| 4. Verificar preservação | `GET {{base}}/financial/payables/{{p}}/transactions` | L | — | 200. Três itens. As duas baixas originais permanecem iguais e há um REVERSAL vinculado a {{p60}}. |
+| 5. Reenviar passo 3 | `POST {{base}}/financial/payables/{{p}}/transactions/{{p60}}/reverse` | E `{{k3}}` | `{"reason":"Correção de lançamento de teste"}` | 201. Mesmo ID, timestamps, saldo e título do passo 3. |
+| 6. Tentar duplicar | `POST {{base}}/financial/payables/{{p}}/transactions/{{p60}}/reverse` | E `{{k6}}` | `{"reason":"Correção de lançamento de teste"}` | 409. Liquidação já estornada. |
+| 6. Verificar efeitos | `GET {{base}}/financial/payables/{{p}}/transactions` | L | — | 200. Mesmos três itens do passo 4. |
+| 7. Estornar 40.00 | `POST {{base}}/financial/payables/{{p}}/transactions/{{p40}}/reverse` | E `{{k7}}` | `{"reason":"Correção de lançamento de teste"}` | 201. OPEN, 0.00 / 100.00. |
+| 8. Tentar edição | `PUT {{base}}/financial/payables/{{p}}` | E `{{k8a}}` | `{"originalAmount":"150.00"}` | 409. Histórico impede edição. |
+| 8. Tentar cancelamento | `PATCH {{base}}/financial/payables/{{p}}/cancel` | E `{{k8b}}` | `{"reason":"Teste de bloqueio"}` | 409. Histórico impede cancelamento. |
+| 8. Conferir integridade | `GET {{base}}/financial/payables/{{p}}` | L | — | 200. Igual ao payable do passo 7, sem cancelamento. |
+| 9. Conferir receita | `GET {{base}}/financial/receivables/{{r}}` | L | — | 200. receivable SETTLED, 100.00 / 0.00. |
+| 9. Identificar recebimentos | `GET {{base}}/financial/receivables/{{r}}/transactions` | L | — | 200. Dois SETTLEMENT sem estornos. Guarde {{r25}} e {{r75}} para 25.00 e 75.00. |
+| 10. Estornar 75.00 | `POST {{base}}/financial/receivables/{{r}}/transactions/{{r75}}/reverse` | E `{{k10}}` | `{"reason":"Correção de lançamento de teste"}` | 201. PARTIALLY_SETTLED, 25.00 / 75.00. |
+| 11. Estornar 25.00 | `POST {{base}}/financial/receivables/{{r}}/transactions/{{r25}}/reverse` | E `{{k11}}` | `{"reason":"Correção de lançamento de teste"}` | 201. OPEN, 0.00 / 100.00. Guarde transaction.id em {{estorno25}}. |
+| 12. Tentar estornar REVERSAL | `POST {{base}}/financial/receivables/{{r}}/transactions/{{estorno25}}/reverse` | E `{{k12}}` | `{"reason":"Correção de lançamento de teste"}` | 409. Estorno de estorno recusado. |
+| 13. Pagar novamente | `POST {{base}}/financial/payables/{{p}}/settlements` | E `{{k13}}` | `{"amount":"40.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 201. Novo SETTLEMENT distinto de {{p40}}, PARTIALLY_SETTLED, 40.00 / 60.00. |
+| 14. Saldo da despesa | `GET {{base}}/financial/payables/{{p}}` | L | — | 200. Mesmo título e valores do passo 13. |
+| 14. Histórico da despesa | `GET {{base}}/financial/payables/{{p}}/transactions` | L | — | 200. Cinco itens. Três baixas somam 140.00 e dois estornos somam 100.00. Líquido 40.00. |
+| 14. Saldo da receita | `GET {{base}}/financial/receivables/{{r}}` | L | — | 200. OPEN, 0.00 / 100.00, sem alterações desde o passo 11. |
+| 14. Histórico da receita | `GET {{base}}/financial/receivables/{{r}}/transactions` | L | — | 200. Quatro itens. Duas baixas e dois estornos de 25.00 e 75.00. Líquido zero. |
+| 15. Comparar caixa | `GET {{base}}/cash/sessions` | L | — | 200. Confira os mesmos campos e a paginação do passo 1. Sem operação concorrente no caixa, devem coincidir. |

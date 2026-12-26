@@ -284,6 +284,16 @@ A [Etapa 5](FINANCIAL.md#etapa-5) foi encerrada com [12 cenários homologados](F
 
 A listagem confere título e direção, lê a página e conta no mesmo snapshot REPEATABLE READ. A garantia vale para uma requisição. Novos lançamentos entre páginas podem deslocar os resultados. O fluxo não escreve em Payment, CashMovement ou estoque.
 
+### Estornos financeiros
+
+A [Etapa 6](FINANCIAL.md#etapa-6) foi [homologada e encerrada](FINANCIAL.md#homologação-manual-da-etapa-6). O fluxo acrescenta dois POSTs e mantém os GETs de detalhes e histórico. O controller seleciona o validador pela rota. O serviço compartilhado de títulos autoriza OWNER e ADMIN e usa a mesma transação Prisma das liquidações. MANAGER mantém leitura do histórico. CASHIER e EMPLOYEE não podem consultar o histórico nem estornar.
+
+1. Reserve FinancialRequest por empresa, operação (`payable.reversal.create` ou `receivable.reversal.create`) e chave. O fingerprint inclui operação, título, liquidação e motivo normalizado. O resourceId é o UUID da nova REVERSAL. A ordem dos campos de liquidação da Etapa 5 foi preservada.
+2. Em repetição, revalide autorização e fingerprint. Consulte o estorno original no escopo da empresa, direção, título e liquidação. Retorne o título atual sem reprocessar a baixa.
+3. Para nova escrita, trave o título com FOR UPDATE por empresa, direção e ID. Essa trava serializa estornos, liquidações, edição e cancelamento. Confira estado e líquido do histórico. Localize a transação da empresa e do título, exija SETTLEMENT sem reversão anterior e valor positivo coberto pelo saldo liquidado.
+4. Insira REVERSAL com o valor original. A FK composta confere os vínculos históricos. O índice único de reversalOfId impede duplicidade mesmo fora do fluxo normal. O gatilho de imutabilidade protege as duas linhas. Não é preciso bloquear a conta para exigir atividade, pois desativação e correção histórica são compatíveis.
+5. Subtraia o valor com Decimal e atualize liquidado e situação dentro da mesma transação. Qualquer falha antes da confirmação desfaz também o lançamento e a reserva. O cliente pode então reutilizar a chave. A correção não grava dados comerciais ou de caixa.
+
 ## 15. Validação e erros
 
 [validators.ts](../api/src/utils/validators.ts) concentra tipos, normalização, validação de corpos, datas, filtros e paginação. O controller verifica `valid` em `ValidationResult` antes de acessar `data` e também verifica parâmetros da rota. O serviço pode rejeitar uma entrada sintaticamente válida por estado, vínculo ou saldo.

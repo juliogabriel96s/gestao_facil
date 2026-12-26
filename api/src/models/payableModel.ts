@@ -95,7 +95,7 @@ export function updateEntry(tx: Tx, type: FinancialEntryType, companyId: string,
   return tx.financialEntry.update({ where: { id, companyId, type }, data, include: relations(type) });
 }
 
-type SettlementUpdate = { settledAmount: Prisma.Decimal; status: "SETTLED" | "PARTIALLY_SETTLED" };
+type SettlementUpdate = { settledAmount: Prisma.Decimal; status: "OPEN" | "SETTLED" | "PARTIALLY_SETTLED" };
 
 const transactionRelations = {
   account: { select: { id: true, name: true, type: true, active: true } },
@@ -118,9 +118,30 @@ export function listTransactions(type: FinancialEntryType, companyId: string, fi
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
-export function findSettlement(companyId: string, financialEntryId: string, id: string, type: FinancialEntryType) {
+export function findPostedTransaction(companyId: string, financialEntryId: string, id: string,
+  type: FinancialEntryType, reversalOfId?: string) {
   return db.financialTransaction.findFirst({
-    where: { companyId, financialEntryId, id, type: "SETTLEMENT", entry: { companyId, type } },
+    where: { companyId, financialEntryId, id, entry: { companyId, type },
+      type: reversalOfId ? "REVERSAL" : "SETTLEMENT", reversalOfId },
+    include: transactionRelations,
+  });
+}
+
+export function findOriginal(tx: Tx, companyId: string, financialEntryId: string, id: string) {
+  return tx.financialTransaction.findFirst({
+    where: { companyId, financialEntryId, id },
+    select: { id: true, companyId: true, financialEntryId: true, type: true, amount: true,
+      financialAccountId: true, paymentMethod: true,
+      reversals: { where: { companyId, financialEntryId }, select: { id: true }, take: 1 } },
+  });
+}
+
+export function createReversal(tx: Tx, id: string, userId: string, reason: string,
+  original: NonNullable<Awaited<ReturnType<typeof findOriginal>>>) {
+  const { companyId, financialEntryId, amount, paymentMethod, financialAccountId } = original;
+  return tx.financialTransaction.create({
+    data: { id, userId, reason, companyId, financialEntryId, amount, paymentMethod, financialAccountId,
+      type: "REVERSAL", reversalOfId: original.id, reversalOfType: "SETTLEMENT", transactionDate: new Date() },
     include: transactionRelations,
   });
 }

@@ -343,13 +343,15 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — 6 de 13 etapas concluídas e 7 pendentes. Os 46,2% refletem a contagem de etapas, sem ponderação por esforço, tempo ou complexidade. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — 7 de 13 etapas concluídas e 6 restantes. Os 53,8% refletem a contagem de etapas, sem ponderação por esforço, tempo ou complexidade. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
 **[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração com compras permanece pendente.
 
 **[Etapa 4 — Contas a receber](FINANCIAL.md#etapa-4).** Implementada, testada e homologada. Passaram os 95 casos automatizados anteriores, os 30 novos e os oito testes manuais no Insomnia.
 
 **[Etapa 5 — Liquidações financeiras](FINANCIAL.md#etapa-5).** Oficialmente encerrada. As quatro novas rotas elevam o total a 26. A execução anterior em PostgreSQL descartável aprovou 171 casos individuais. O responsável pelo projeto aprovou os [12 cenários no Insomnia](FINANCIAL.md#homologação-manual-da-etapa-5).
+
+**[Etapa 6 — Estornos financeiros](FINANCIAL.md#etapa-6).** Oficialmente encerrada com 28 endpoints financeiros. A execução integrada da implementação aprovou 221 casos individuais, incluindo 50 novos. O responsável aprovou os [15 cenários no Insomnia](FINANCIAL.md#homologação-manual-da-etapa-6).
 
 **Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. O serviço de títulos manuais cobre contas a pagar e a receber. O mesmo serviço registra baixas externas ao caixa. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
 
@@ -362,8 +364,8 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 4. [x] **Etapa 3.** Cadastrar, listar, consultar, editar e cancelar títulos manuais a pagar. Calcular saldo e atraso e filtrar por fornecedor e vencimento.
 5. [x] **Etapa 4.** Contas a receber. Homologados cadastro, consulta, edição, atraso, reenvio, cancelamento e preservação do caixa. Totais por situação continuam previstos para entrega futura. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
 6. [x] **Etapa 5 — Liquidações financeiras.** Pagamentos e recebimentos parciais e integrais, reenvio, bloqueios e independência do caixa homologados.
-7. [ ] **Etapa 6 — Estornos financeiros.** Pendente, sem implementação iniciada.
-8. [ ] **Etapa 7 — Parcelamentos.** Pendente.
+7. [x] **Etapa 6 — Estornos financeiros.** Homologados estornos integrais, preservação do histórico, recálculo de saldos, reenvios, bloqueios e preservação da sessão de caixa consultada.
+8. [ ] **Etapa 7 — Parcelamentos financeiros.** Próxima etapa, ainda não iniciada. Aguarda autorização.
 9. [ ] **Etapa 8 — Resumo financeiro e fluxo de caixa.** Exibir previsto e realizado separadamente, sem duplicar origens.
 10. [ ] **Etapa 9 — Integração financeira com compras.** Definir evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente.
 11. [ ] **Etapa 10 — Integração com vendas a prazo.** Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.

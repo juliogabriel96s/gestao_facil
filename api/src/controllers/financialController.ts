@@ -3,10 +3,10 @@ import { CompanyError } from "../services/companyService";
 import * as service from "../services/financialService";
 import type { FinancialEntryType } from "../generated/prisma/client";
 import * as entries from "../services/payableService";
-import { validateEntryFilters, validateEntryWrite, validateHistory, validateSettlement, type EntryWrite } from "../utils/payableValidators";
+import { validateEntryFilters, validateEntryWrite, validateHistory, validateSettlement, validateReversal, type EntryWrite } from "../utils/payableValidators";
 import { validId, validateFilters, validateWrite, type Resource, type Action } from "../utils/financialValidators";
 
-export function handleEntry(type: FinancialEntryType, action: EntryWrite["action"] | "list" | "details" | "history" | "settle"): RequestHandler {
+export function handleEntry(type: FinancialEntryType, action: EntryWrite["action"] | "list" | "details" | "history" | "settle" | "reverse"): RequestHandler {
   const field = type === "PAYABLE" ? "payable" : "receivable";
   return async (req, res) => {
     const context = req.companyContext;
@@ -35,13 +35,16 @@ export function handleEntry(type: FinancialEntryType, action: EntryWrite["action
         res.json(await entries.history(context, type, id, query.data));
         return;
       }
-      if (action === "settle") {
-        const input = validateSettlement(req.get("Idempotency-Key"), req.body);
+      if (action === "settle" || action === "reverse") {
+        const key = req.get("Idempotency-Key");
+        const input = action === "reverse"
+          ? validateReversal(req.params.transactionId, key, req.body)
+          : validateSettlement(key, req.body);
         if (!validId(id) || Object.keys(req.query).length || !input.valid) {
           res.status(400).json({ error: "Dados inválidos.", details: input.valid ? ["Parâmetros inválidos."] : input.errors });
           return;
         }
-        const { transaction, entry } = await entries.settle(context, type, id, input.data);
+        const { transaction, entry } = await entries.postTransaction(context, type, id, input.data);
         res.status(201).json({ message: "Operação realizada com sucesso.", transaction, [field]: entry });
         return;
       }

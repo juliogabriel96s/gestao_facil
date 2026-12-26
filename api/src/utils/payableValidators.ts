@@ -56,6 +56,25 @@ function money(amount: unknown): ValidationResult<string> {
   return { valid: true, data: decimal.toFixed(2) };
 }
 
+export interface Reversal {
+  requestId: string;
+  transactionId: string;
+  reason: string;
+}
+
+export function validateReversal(transactionId: unknown, requestId: string | undefined,
+  body: unknown): ValidationResult<Reversal> {
+  if (!validId(transactionId)) return invalid("Identificador de transação inválido.");
+  if (!validRequestId(requestId)) return invalid("Idempotency-Key ausente ou inválida.");
+  if (!body || typeof body !== "object" || Array.isArray(body)
+    || Object.keys(body).length !== 1 || !Object.hasOwn(body, "reason")) {
+    return invalid("Informe apenas o motivo do estorno.");
+  }
+  const reason = text((body as Record<string, unknown>).reason, 500);
+  if (!reason) return invalid("Motivo do estorno inválido (até 500 caracteres).");
+  return { valid: true, data: { requestId, transactionId, reason } };
+}
+
 export interface Settlement {
   requestId: string;
   amount: string;

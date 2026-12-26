@@ -1,5 +1,5 @@
 import type { PaginationQuery } from "../utils/validators";
-import type { Settlement } from "../utils/payableValidators";
+import type { Settlement, Reversal } from "../utils/payableValidators";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma, UserRole, type FinancialEntryType } from "../generated/prisma/client";
 import { findReservation } from "../models/financialModel";
@@ -132,36 +132,77 @@ export async function history(context: AuthorizedCompanyContext, type: Financial
   return { transactions: rows.map(presentTransaction), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 }
 
-export async function settle(context: AuthorizedCompanyContext, type: FinancialEntryType, id: string, input: Settlement) {
+function balanceStatus(settled: Prisma.Decimal, original: Prisma.Decimal) {
+  if (!settled.isFinite() || settled.lt(0) || settled.gt(original) || !original.gt(0)) {
+    throw new FinancialError("Saldo financeiro inválido.", 409);
+  }
+  if (settled.isZero()) return "OPEN";
+  return settled.eq(original) ? "SETTLED" : "PARTIALLY_SETTLED";
+}
+
+async function reverseOriginal(tx: Prisma.TransactionClient, companyId: string, id: string,
+  userId: string, resourceId: string, input: Reversal, current: Prisma.Decimal) {
+  const original = await model.findOriginal(tx, companyId, id, input.transactionId);
+  if (!original) throw new FinancialError("Transação não encontrada ou sem acesso.", 404);
+  if (original.type !== "SETTLEMENT") throw new FinancialError("Não é possível estornar um estorno.", 409);
+  if (original.reversals.length) throw new FinancialError("Liquidação já estornada.", 409);
+  if (!original.amount.isFinite() || !original.amount.gt(0) || original.amount.gt(current)) {
+    throw new FinancialError("Valor incompatível com o saldo liquidado.", 409);
+  }
+  // A FK composta preserva a conta histórica, mesmo após desativação.
+  try {
+    return await model.createReversal(tx, resourceId, userId, input.reason, original);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"
+      && String(error.meta?.target).includes("reversalOfId")) {
+      throw new FinancialError("Liquidação já estornada.", 409);
+    }
+    throw error;
+  }
+}
+
+export async function postTransaction(context: AuthorizedCompanyContext, type: FinancialEntryType, id: string,
+  input: Settlement | Reversal) {
   authorizeEntry(context, true);
   const companyId = context.company.id;
   const { userId } = context.membership;
-  const operation = type === "PAYABLE" ? "payable.settlement.create" : "receivable.settlement.create";
-  const { requestId, amount, financialAccountId, paymentMethod, notes } = input;
-  const requestFingerprint = createHash("sha256")
-    .update(JSON.stringify({ operation, id, amount, financialAccountId, paymentMethod, notes })).digest("hex");
-  const reservation = { companyId, operation, userId, requestId, requestFingerprint, resourceId: randomUUID() };
+  const reversal = "transactionId" in input ? input : undefined;
+  const operation = (type === "PAYABLE" ? "payable." : "receivable.")
+    + (reversal ? "reversal.create" : "settlement.create");
+  // A ordem dos campos das liquidações mantém compatibilidade com as reservas da Etapa 5.
+  const payload = "transactionId" in input
+    ? { operation, id, transactionId: input.transactionId, reason: input.reason }
+    : { operation, id, amount: input.amount, financialAccountId: input.financialAccountId,
+        paymentMethod: input.paymentMethod, notes: input.notes };
+  const requestFingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  const reservation = { companyId, operation, userId, requestId: input.requestId, requestFingerprint, resourceId: randomUUID() };
   const result = await model.reserveEntry(reservation, async tx => {
     const row = await model.lockEntry(tx, type, companyId, id);
     if (!row) missing();
-    if (row.status !== "OPEN" && row.status !== "PARTIALLY_SETTLED") {
+    if (row.status === "CANCELLED" || (!reversal && row.status === "SETTLED")) {
       throw new FinancialError("Título cancelado ou já liquidado.", 409);
     }
-    const remaining = row.originalAmount.minus(row.settledAmount);
     const net = await model.netHistory(tx, companyId, id);
-    if (!net.eq(row.settledAmount) || net.lt(0) || !remaining.gt(0) || (row.status === "OPEN") !== net.isZero()) {
+    if (!net.eq(row.settledAmount) || balanceStatus(net, row.originalAmount) !== row.status) {
       console.warn("Histórico financeiro inconsistente.", { companyId, financialEntryId: id });
       throw new FinancialError("Histórico financeiro inconsistente.", 409);
     }
-    const account = await model.lockAccount(tx, companyId, financialAccountId);
-    if (!account) throw new FinancialError("Conta financeira não encontrada ou sem acesso.", 404);
-    if (!account.active) throw new FinancialError("Conta financeira inativa.", 409);
-    if (remaining.lt(amount)) throw new FinancialError("Valor superior ao saldo pendente.", 409);
 
-    const transaction = await model.createSettlement(tx, reservation, id, input);
+    let transaction;
+    if ("transactionId" in input) {
+      transaction = await reverseOriginal(tx, companyId, id, userId, reservation.resourceId, input, net);
+    } else {
+      const account = await model.lockAccount(tx, companyId, input.financialAccountId);
+      if (!account) throw new FinancialError("Conta financeira não encontrada ou sem acesso.", 404);
+      if (!account.active) throw new FinancialError("Conta financeira inativa.", 409);
+      if (row.originalAmount.minus(net).lt(input.amount)) {
+        throw new FinancialError("Valor superior ao saldo pendente.", 409);
+      }
+      transaction = await model.createSettlement(tx, reservation, id, input);
+    }
+    const settledAmount = reversal ? net.minus(transaction.amount) : net.plus(transaction.amount);
     const entry = await model.updateEntry(tx, type, companyId, id, {
-      settledAmount: row.settledAmount.plus(amount),
-      status: remaining.eq(amount) ? "SETTLED" : "PARTIALLY_SETTLED",
+      settledAmount, status: balanceStatus(settledAmount, row.originalAmount),
     });
     return { transaction: presentTransaction(transaction), entry: present(entry, businessDay()) };
   });
@@ -174,7 +215,7 @@ export async function settle(context: AuthorizedCompanyContext, type: FinancialE
   if (prior.requestFingerprint !== requestFingerprint) {
     throw new FinancialError("Chave já utilizada com dados diferentes.", 409);
   }
-  const original = await model.findSettlement(companyId, id, prior.resourceId, type);
+  const original = await model.findPostedTransaction(companyId, id, prior.resourceId, type, reversal?.transactionId);
   if (!original) missing();
   return { transaction: presentTransaction(original), entry: await details(fresh, type, id) };
 }
