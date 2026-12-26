@@ -88,7 +88,7 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
   - Dependência — Títulos e vencimentos. Aceite — Soma das parcelas igual ao original inclusive centavo residual. Risco — Arredondamento.
 - [ ] **Vencimentos para priorizar cobranças e pagamentos** — Pendente · P1
   - Dependência — Títulos e calendário local. Aceite — Separar vencido, hoje e futuro sem incluir quitados. Risco — Mudança de data por fuso.
-- [ ] **Pagamentos e recebimentos parciais para reduzir saldo gradualmente** — Pendente · P1
+- [x] **Pagamentos e recebimentos parciais para reduzir saldo gradualmente** — Concluído na Etapa 5 · P1
   - Dependência — Títulos e transações. Aceite — Baixas concorrentes não excedem o saldo e reenvio não duplica. Risco — Liquidação excessiva.
 - [ ] **Fluxo de caixa para prever disponibilidade** — Pendente · P1
   - Dependência — Vencimentos e baixas. Aceite — Comparar previsto e realizado por período sem somar duas vezes a mesma origem. Risco — Projeção incorreta.
@@ -343,27 +343,32 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — 5 de 13 etapas concluídas e 8 restantes. Os 38,5% representam a proporção de etapas concluídas, sem ponderação pelo esforço. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — 6 de 13 etapas concluídas e 7 pendentes. Os 46,2% refletem a contagem de etapas, sem ponderação por esforço, tempo ou complexidade. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
-**[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. Baixas e integração com compras permanecem pendentes.
+**[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração com compras permanece pendente.
 
 **[Etapa 4 — Contas a receber](FINANCIAL.md#etapa-4).** Implementada, testada e homologada. Passaram os 95 casos automatizados anteriores, os 30 novos e os oito testes manuais no Insomnia.
 
-**Etapa 5 — Liquidações financeiras.** Próxima etapa, pendente de autorização e ainda não iniciada.
+**[Etapa 5 — Liquidações financeiras](FINANCIAL.md#etapa-5).** Oficialmente encerrada. As quatro novas rotas elevam o total a 26. A execução anterior em PostgreSQL descartável aprovou 171 casos individuais. O responsável pelo projeto aprovou os [12 cenários no Insomnia](FINANCIAL.md#homologação-manual-da-etapa-5).
 
-**Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. O serviço de títulos manuais cobre contas a pagar e a receber. Baixas ainda não têm serviço. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
+**Compatibilidade.** A estrutura de rotas, controllers, validadores, serviços e models comporta o módulo no monólito atual. Reutilizar contexto de empresa, perfis, clientes, fornecedores, Decimal e transações. O serviço de títulos manuais cobre contas a pagar e a receber. O mesmo serviço registra baixas externas ao caixa. O modelo atual de Payment pertence à venda e CashMovement representa operações de uma sessão. Usá-los como títulos confundiria dívida com dinheiro recebido.
 
 ### Ordem sugerida e critérios de aceitação
 
 1. [x] **Etapa 0.** Estabilizar o recebimento e verificar rollback, concorrência, isolamento e repetição.
 2. [x] **Etapa 1.** Modelar títulos, grupos, contas, categorias, transações e idempotência. Verificar isolamento, restrições, preservação de registros e ausência de geração retroativa nos bancos descartáveis.
    - [x] **Etapa 1.1.** Aplicar no desenvolvimento local, validar o catálogo e confirmar a preservação dos dados sem geração retroativa de títulos.
-3. [x] **Etapa 2.** Implementar e homologar categorias e contas financeiras, incluindo contrato e autorização. Perfis de títulos, baixas e cancelamentos seguem pendentes.
+3. [x] **Etapa 2.** Implementar e homologar categorias e contas financeiras, incluindo contrato e autorização.
 4. [x] **Etapa 3.** Cadastrar, listar, consultar, editar e cancelar títulos manuais a pagar. Calcular saldo e atraso e filtrar por fornecedor e vencimento.
 5. [x] **Etapa 4.** Contas a receber. Homologados cadastro, consulta, edição, atraso, reenvio, cancelamento e preservação do caixa. Totais por situação continuam previstos para entrega futura. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
-6. [ ] **Etapa 5 — Liquidações financeiras.** Implementar baixa integral e parcial. Travar o título dentro da transação, revalidar escopo e saldo, impedir valor não positivo ou superior ao disponível e garantir que falha tardia desfaça tudo. Propor correção por movimento compensatório com motivo e autor.
-7. [ ] **Conferir e apresentar.** Exibir previsto e realizado separadamente. No primeiro recorte, registrar liquidações externas à gaveta, com indicação explícita dessa limitação. Não lançar suprimentos ou sangrias automaticamente. Operações que retirem ou entreguem numerário na sessão exigem desenho próprio de conciliação antes da liberação.
-8. [ ] **Avaliar automação depois do núcleo.** Para compras, definir o evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente. Para vendas, manter a igualdade entre pagamentos aprovados e total na finalização. Venda a prazo exigirá decisão de produto e revisão de contratos, crédito, cancelamento e conciliação. Não criar recebíveis para vendas já quitadas nem gerar títulos retroativos sem regra aprovada.
+6. [x] **Etapa 5 — Liquidações financeiras.** Pagamentos e recebimentos parciais e integrais, reenvio, bloqueios e independência do caixa homologados.
+7. [ ] **Etapa 6 — Estornos financeiros.** Pendente, sem implementação iniciada.
+8. [ ] **Etapa 7 — Parcelamentos.** Pendente.
+9. [ ] **Etapa 8 — Resumo financeiro e fluxo de caixa.** Exibir previsto e realizado separadamente, sem duplicar origens.
+10. [ ] **Etapa 9 — Integração financeira com compras.** Definir evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente.
+11. [ ] **Etapa 10 — Integração com vendas a prazo.** Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.
+12. [ ] **Etapa 11 — Integração com caixa operacional.** Definir a conciliação de numerário da sessão. Até lá, manter as baixas externas à gaveta, sem suprimentos ou sangrias automáticos.
+13. [ ] **Etapa 12 — Validação final e documentação.** Pendente.
 
 ### Homologação das próximas etapas
 

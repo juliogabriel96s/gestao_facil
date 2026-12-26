@@ -1,3 +1,5 @@
+import type { PaginationQuery } from "../utils/validators";
+import type { Settlement } from "../utils/payableValidators";
 import db from "../config/database";
 import { Prisma, type FinancialEntryType } from "../generated/prisma/client";
 import type { EntryFilters, EntryInput } from "../utils/payableValidators";
@@ -38,7 +40,7 @@ export function listEntries(type: FinancialEntryType, companyId: string, filters
   ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
-export function reserveEntry(reservation: Reservation, apply: (tx: Tx) => Promise<Entry>) {
+export function reserveEntry<T>(reservation: Reservation, apply: (tx: Tx) => Promise<T>) {
   return db.$transaction(async tx => {
     const reserved = await tx.financialRequest.createMany({ data: [reservation], skipDuplicates: true });
     return reserved.count ? apply(tx) : null;
@@ -89,6 +91,61 @@ export function createEntry(tx: Tx, type: FinancialEntryType, companyId: string,
 
 type Cancellation = { status: "CANCELLED"; cancelledAt: Date; cancelledById: string; cancelReason: string };
 
-export function updateEntry(tx: Tx, type: FinancialEntryType, companyId: string, id: string, data: Partial<EntryInput> | Cancellation) {
+export function updateEntry(tx: Tx, type: FinancialEntryType, companyId: string, id: string, data: Partial<EntryInput> | Cancellation | SettlementUpdate) {
   return tx.financialEntry.update({ where: { id, companyId, type }, data, include: relations(type) });
+}
+
+type SettlementUpdate = { settledAmount: Prisma.Decimal; status: "SETTLED" | "PARTIALLY_SETTLED" };
+
+const transactionRelations = {
+  account: { select: { id: true, name: true, type: true, active: true } },
+  performedBy: { select: { user: { select: { id: true, name: true } } } },
+} as const;
+
+export function listTransactions(type: FinancialEntryType, companyId: string, financialEntryId: string,
+  { page, limit }: PaginationQuery) {
+  const where = { companyId, financialEntryId };
+  return db.$transaction(async tx => {
+    const entry = await tx.financialEntry.findFirst({
+      where: { companyId, id: financialEntryId, type }, select: { id: true },
+    });
+    if (!entry) return null;
+    const rows = await tx.financialTransaction.findMany({
+      where, include: transactionRelations, take: limit, skip: (page - 1) * limit,
+      orderBy: [{ transactionDate: "desc" }, { id: "desc" }],
+    });
+    return { rows, total: await tx.financialTransaction.count({ where }) };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+}
+
+export function findSettlement(companyId: string, financialEntryId: string, id: string, type: FinancialEntryType) {
+  return db.financialTransaction.findFirst({
+    where: { companyId, financialEntryId, id, type: "SETTLEMENT", entry: { companyId, type } },
+    include: transactionRelations,
+  });
+}
+
+export async function netHistory(tx: Tx, companyId: string, financialEntryId: string) {
+  const [row] = await tx.$queryRaw<{ net: Prisma.Decimal }[]>`
+    SELECT COALESCE(SUM(CASE WHEN type = 'SETTLEMENT' THEN amount ELSE -amount END), 0) AS net
+    FROM "FinancialTransaction" WHERE "companyId" = ${companyId} AND "financialEntryId" = ${financialEntryId}
+  `;
+  return row.net;
+}
+
+export async function lockAccount(tx: Tx, companyId: string, id: string) {
+  const [row] = await tx.$queryRaw<{ active: boolean }[]>`
+    SELECT active FROM "FinancialAccount" WHERE "companyId" = ${companyId} AND id = ${id} FOR SHARE
+  `;
+  return row;
+}
+
+export function createSettlement(tx: Tx, reservation: Reservation & { userId: string }, financialEntryId: string, input: Settlement) {
+  const { companyId, userId, resourceId: id } = reservation;
+  const { amount, paymentMethod, financialAccountId, notes } = input;
+  return tx.financialTransaction.create({
+    data: { companyId, userId, id, financialEntryId, amount, paymentMethod, financialAccountId, notes,
+      type: "SETTLEMENT", transactionDate: new Date() },
+    include: transactionRelations,
+  });
 }

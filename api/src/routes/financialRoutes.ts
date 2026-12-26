@@ -21,6 +21,8 @@ for (const [path, type] of [["/payables", "PAYABLE"], ["/receivables", "RECEIVAB
   routes.get(path + "/:id", handleEntry(type, "details"));
   routes.put(path + "/:id", handleEntry(type, "update"));
   routes.patch(path + "/:id/cancel", handleEntry(type, "cancel"));
+  routes.post(path + "/:id/settlements", handleEntry(type, "settle"));
+  routes.get(path + "/:id/transactions", handleEntry(type, "history"));
 }
 
 export default routes;

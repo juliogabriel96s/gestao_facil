@@ -1,3 +1,4 @@
+import { testSettlements } from "./settlementCases";
 import { once } from "node:events";
 import app from "../src/app";
 import assert from "node:assert/strict";
@@ -349,4 +350,5 @@ test("HTTP financeiro em PostgreSQL descartável", {
   });
   await testPayables(t, call, userId);
   await testReceivables(t, call, userId);
+  await testSettlements(t, call, userId);
 });

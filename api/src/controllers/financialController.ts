@@ -3,10 +3,10 @@ import { CompanyError } from "../services/companyService";
 import * as service from "../services/financialService";
 import type { FinancialEntryType } from "../generated/prisma/client";
 import * as entries from "../services/payableService";
-import { validateEntryFilters, validateEntryWrite, type EntryWrite } from "../utils/payableValidators";
+import { validateEntryFilters, validateEntryWrite, validateHistory, validateSettlement, type EntryWrite } from "../utils/payableValidators";
 import { validId, validateFilters, validateWrite, type Resource, type Action } from "../utils/financialValidators";
 
-export function handleEntry(type: FinancialEntryType, action: EntryWrite["action"] | "list" | "details"): RequestHandler {
+export function handleEntry(type: FinancialEntryType, action: EntryWrite["action"] | "list" | "details" | "history" | "settle"): RequestHandler {
   const field = type === "PAYABLE" ? "payable" : "receivable";
   return async (req, res) => {
     const context = req.companyContext;
@@ -15,7 +15,7 @@ export function handleEntry(type: FinancialEntryType, action: EntryWrite["action
       return;
     }
     try {
-      entries.authorizeEntry(context, action !== "list" && action !== "details");
+      entries.authorizeEntry(context, action !== "list" && action !== "details" && action !== "history");
       if (action === "list") {
         const filters = validateEntryFilters(type, req.query);
         if (!filters.valid) {
@@ -26,6 +26,25 @@ export function handleEntry(type: FinancialEntryType, action: EntryWrite["action
         return;
       }
       const id = req.params.id;
+      if (action === "history") {
+        const query = validateHistory(req.query);
+        if (!validId(id) || !query.valid) {
+          res.status(400).json({ error: "Parâmetros inválidos." });
+          return;
+        }
+        res.json(await entries.history(context, type, id, query.data));
+        return;
+      }
+      if (action === "settle") {
+        const input = validateSettlement(req.get("Idempotency-Key"), req.body);
+        if (!validId(id) || Object.keys(req.query).length || !input.valid) {
+          res.status(400).json({ error: "Dados inválidos.", details: input.valid ? ["Parâmetros inválidos."] : input.errors });
+          return;
+        }
+        const { transaction, entry } = await entries.settle(context, type, id, input.data);
+        res.status(201).json({ message: "Operação realizada com sucesso.", transaction, [field]: entry });
+        return;
+      }
       if (Object.keys(req.query).length || (action !== "create" && !validId(id))) {
         res.status(400).json({ error: "Parâmetros inválidos." });
         return;

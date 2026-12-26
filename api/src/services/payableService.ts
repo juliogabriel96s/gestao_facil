@@ -1,3 +1,5 @@
+import type { PaginationQuery } from "../utils/validators";
+import type { Settlement } from "../utils/payableValidators";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma, UserRole, type FinancialEntryType } from "../generated/prisma/client";
 import { findReservation } from "../models/financialModel";
@@ -113,4 +115,66 @@ export async function save(context: AuthorizedCompanyContext, type: FinancialEnt
     throw new FinancialError("Chave já utilizada com dados diferentes.", 409);
   }
   return details(fresh, type, prior.resourceId);
+}
+
+function presentTransaction(row: Awaited<ReturnType<typeof model.createSettlement>>) {
+  const { performedBy, ...transaction } = row;
+  return { ...transaction, amount: row.amount.toFixed(2), user: performedBy.user };
+}
+
+export async function history(context: AuthorizedCompanyContext, type: FinancialEntryType, id: string,
+  query: PaginationQuery) {
+  authorizeEntry(context, false);
+  const result = await model.listTransactions(type, context.company.id, id, query);
+  if (!result) missing();
+  const { rows, total } = result;
+  const { page, limit } = query;
+  return { transactions: rows.map(presentTransaction), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+}
+
+export async function settle(context: AuthorizedCompanyContext, type: FinancialEntryType, id: string, input: Settlement) {
+  authorizeEntry(context, true);
+  const companyId = context.company.id;
+  const { userId } = context.membership;
+  const operation = type === "PAYABLE" ? "payable.settlement.create" : "receivable.settlement.create";
+  const { requestId, amount, financialAccountId, paymentMethod, notes } = input;
+  const requestFingerprint = createHash("sha256")
+    .update(JSON.stringify({ operation, id, amount, financialAccountId, paymentMethod, notes })).digest("hex");
+  const reservation = { companyId, operation, userId, requestId, requestFingerprint, resourceId: randomUUID() };
+  const result = await model.reserveEntry(reservation, async tx => {
+    const row = await model.lockEntry(tx, type, companyId, id);
+    if (!row) missing();
+    if (row.status !== "OPEN" && row.status !== "PARTIALLY_SETTLED") {
+      throw new FinancialError("Título cancelado ou já liquidado.", 409);
+    }
+    const remaining = row.originalAmount.minus(row.settledAmount);
+    const net = await model.netHistory(tx, companyId, id);
+    if (!net.eq(row.settledAmount) || net.lt(0) || !remaining.gt(0) || (row.status === "OPEN") !== net.isZero()) {
+      console.warn("Histórico financeiro inconsistente.", { companyId, financialEntryId: id });
+      throw new FinancialError("Histórico financeiro inconsistente.", 409);
+    }
+    const account = await model.lockAccount(tx, companyId, financialAccountId);
+    if (!account) throw new FinancialError("Conta financeira não encontrada ou sem acesso.", 404);
+    if (!account.active) throw new FinancialError("Conta financeira inativa.", 409);
+    if (remaining.lt(amount)) throw new FinancialError("Valor superior ao saldo pendente.", 409);
+
+    const transaction = await model.createSettlement(tx, reservation, id, input);
+    const entry = await model.updateEntry(tx, type, companyId, id, {
+      settledAmount: row.settledAmount.plus(amount),
+      status: remaining.eq(amount) ? "SETTLED" : "PARTIALLY_SETTLED",
+    });
+    return { transaction: presentTransaction(transaction), entry: present(entry, businessDay()) };
+  });
+  if (result) return result;
+
+  const fresh = await authorizeCompanyAccess(userId, companyId);
+  authorizeEntry(fresh, true);
+  const prior = await findReservation(reservation);
+  if (!prior) throw new Error("Reserva financeira ausente.");
+  if (prior.requestFingerprint !== requestFingerprint) {
+    throw new FinancialError("Chave já utilizada com dados diferentes.", 409);
+  }
+  const original = await model.findSettlement(companyId, id, prior.resourceId, type);
+  if (!original) missing();
+  return { transaction: presentTransaction(original), entry: await details(fresh, type, id) };
 }

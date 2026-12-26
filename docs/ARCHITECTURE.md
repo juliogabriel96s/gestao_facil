@@ -128,7 +128,7 @@ A [Etapa 3](FINANCIAL.md#etapa-3) usa o mesmo roteador, controller e contexto em
 
 A transação reserva FinancialRequest, trava o título existente para edição ou cancelamento e verifica estado e histórico sob trava. Para vínculos novos, trava em modo compartilhado a categoria e depois o fornecedor até o commit. A criação manual não escreve em FinancialTransaction, estoque, compras, vendas ou caixa. A [homologação da Etapa 3](FINANCIAL.md#homologação-manual-da-etapa-3) confirmou a preservação da sessão de caixa consultada.
 
-A [Etapa 4](FINANCIAL.md#etapa-4) compartilha os componentes de títulos da Etapa 3, mantendo os arquivos `payableValidators`, `payableService` e `payableModel`. O roteador fixa PAYABLE ou RECEIVABLE. O tipo determina o vínculo aceito (fornecedor ou cliente), a origem comercial consultável (PURCHASE ou SALE), a chave da resposta e o nome da operação idempotente. Empresa e tipo restringem leituras, contagens, travas e atualizações. As 22 rotas financeiras incluem cinco de contas a receber, implementadas e homologadas. Mantivemos os nomes dos arquivos compartilhados para evitar uma refatoração sem mudança funcional durante o encerramento.
+A [Etapa 4](FINANCIAL.md#etapa-4) compartilha os componentes de títulos da Etapa 3, mantendo os arquivos `payableValidators`, `payableService` e `payableModel`. O roteador fixa PAYABLE ou RECEIVABLE. O tipo determina o vínculo aceito (fornecedor ou cliente), a origem comercial consultável (PURCHASE ou SALE), a chave da resposta e o nome da operação idempotente. Empresa e tipo restringem leituras, contagens, travas e atualizações. Naquela etapa, as 22 rotas financeiras incluíam cinco de contas a receber, implementadas e homologadas. Mantivemos os nomes dos arquivos compartilhados para evitar uma refatoração sem mudança funcional durante o encerramento.
 
 O título a receber manual admite cliente ausente. Se informado ou alterado, o cliente deve estar ativo e pertencer à empresa. A ordem de bloqueio é título existente, categoria nova e cliente novo. A atualização de cliente atua sobre a própria linha. O histórico preserva vínculos inativos. Não há recebimento nem escrita em venda, caixa ou conta financeira.
 
@@ -271,6 +271,18 @@ Operações interdependentes usam `prisma.$transaction`. As escritas internas pr
 | Movimento associado a pagamento | `CashMovement(paymentId, type)`, permitindo separar recebimento e devolução |
 
 A chave opcional aceita de 1 a 128 caracteres alfanuméricos ASCII, ponto, hífen, dois-pontos ou sublinhado. Reenvios devem manter a chave. A repetição pode resultar em 409 ou falhar antes por estado ou saldo. Não há garantia de reprodução da resposta original. Sem chave, lançamentos iguais podem ser distintos. A checagem de formato no prefixo inteiro não torna todas as rotas idempotentes.
+
+### Liquidações financeiras
+
+A [Etapa 5](FINANCIAL.md#etapa-5) foi encerrada com [12 cenários homologados](FINANCIAL.md#homologação-manual-da-etapa-5) e 171 casos individuais aprovados na execução automatizada anterior. Usa os mesmos arquivos de títulos para quatro novas rotas, totalizando 26. A autorização exige OWNER ou ADMIN para gravar e também admite MANAGER para ler. A empresa vem de companyContext. A direção vem do roteador. As FKs compostas restringem a conta, o título e a autoria à empresa da transação.
+
+1. Dentro de uma transação Prisma, reserve FinancialRequest com a chave única por empresa e operação (`payable.settlement.create` ou `receivable.settlement.create`). O UUID reservado em resourceId será o da transação financeira. O commit torna a reserva e o efeito visíveis juntos.
+2. Se a reserva já existir, encerre a tentativa sem gravar. Revalide vínculo e perfil, compare o fingerprint e leia a transação original e o título atual no escopo autorizado.
+3. Para uma reserva nova, trave o título por empresa, direção e ID com FOR UPDATE. Edição e cancelamento disputam a mesma linha. Confira situação, saldo e soma líquida do histórico, incluindo estornos integrais preexistentes protegidos pelas restrições SQL.
+4. Trave a conta da empresa com FOR SHARE. A desativação e a troca de tipo usam FOR UPDATE na conta. A baixa dispensa travas de categoria e contraparte, pois preserva as associações anteriores.
+5. Valide atividade e limite, insira um SETTLEMENT e atualize apenas liquidado e situação do título, além do timestamp automático. Uma exceção desfaz todas as escritas. O gatilho de imutabilidade preserva o histórico.
+
+A listagem confere título e direção, lê a página e conta no mesmo snapshot REPEATABLE READ. A garantia vale para uma requisição. Novos lançamentos entre páginas podem deslocar os resultados. O fluxo não escreve em Payment, CashMovement ou estoque.
 
 ## 15. Validação e erros
 

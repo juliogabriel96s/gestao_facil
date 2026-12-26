@@ -539,3 +539,189 @@ Espere 201, a empresa e os vínculos corretos. Trecho esperado antes ou no dia d
 6. **Cancelar.** `PATCH {{base}}/financial/receivables/{{titulo}}/cancel` com E, K4 e `{"reason":"Receita cadastrada incorretamente"}`. Espere 200, CANCELLED, original 360.25, liquidado e saldo 0.00, overdue falso, motivo, data e responsável. Guarde a resposta.
 7. **Conferir bloqueio.** `PUT {{base}}/financial/receivables/{{titulo}}` com E, K5 e `{"originalAmount":"500.00"}`. Espere 409. Depois faça `GET {{base}}/financial/receivables/{{titulo}}` com L. Espere 200 e os mesmos campos e timestamps do título cancelado.
 8. **Comparar caixa.** `GET {{base}}/cash/sessions` com L. Espere 200 e compare a sessão e os valores com a referência inicial. Registre resultados e códigos HTTP sem divulgar cabeçalhos sensíveis.
+
+## Etapa 5
+
+**Etapa 5 oficialmente encerrada.** O módulo possui 26 endpoints financeiros. As etapas 6 a 12 continuam pendentes no [roadmap](ROADMAP.md#próximas-tarefas--financeiro).
+
+| Método e caminho | Sucesso |
+| --- | --- |
+| POST /api/financial/payables/:id/settlements | 201 com pagamento e payable |
+| GET /api/financial/payables/:id/transactions | 200 com histórico do título a pagar |
+| POST /api/financial/receivables/:id/settlements | 201 com recebimento e receivable |
+| GET /api/financial/receivables/:id/transactions | 200 com histórico do título a receber |
+
+OWNER e ADMIN podem registrar e consultar. MANAGER só consulta. CASHIER e EMPLOYEE não têm acesso. A rota determina a direção. Empresa e vínculo devem estar ativos, inclusive no reenvio.
+
+### Contrato
+
+Envie somente os três primeiros campos obrigatórios e, se necessário, notes.
+
+```json
+{
+  "amount": "40.00",
+  "financialAccountId": "{{conta}}",
+  "paymentMethod": "PIX",
+  "notes": "Primeira baixa"
+}
+```
+
+- amount é texto positivo com até dez dígitos inteiros e duas casas decimais, sem sinal, vírgula ou expoente. Prisma.Decimal preserva os centavos. A saída tem duas casas.
+- A conta da empresa precisa estar ativa na baixa. BANK, DIGITAL_WALLET, EXTERNAL_CASH e OTHER admitem CASH, PIX, CREDIT_CARD, DEBIT_CARD, TRANSFER ou OTHER. EXTERNAL_CASH representa dinheiro fora da gaveta.
+- notes aceita null ou texto não vazio de até 2000 unidades UTF-16 após remover espaços das extremidades. Omissão equivale a null.
+- O servidor define transactionDate no momento do lançamento para impedir datas retroativas ou futuras fornecidas pelo cliente. A autoria vem do vínculo autenticado. Campos adicionais são rejeitados.
+
+Exemplo abreviado de resposta 201. A API devolve o título completo com datas, vínculos e demais campos do GET individual.
+
+```json
+{
+  "message": "Operação realizada com sucesso.",
+  "transaction": {
+    "id": "{{tx}}", "companyId": "{{empresa}}", "financialEntryId": "{{p}}",
+    "type": "SETTLEMENT", "amount": "40.00", "paymentMethod": "PIX",
+    "financialAccountId": "{{conta}}", "notes": "Primeira baixa", "userId": "{{autor}}",
+    "transactionDate": "2026-12-26T15:00:00.100Z", "createdAt": "2026-12-26T15:00:00.000Z",
+    "reversalOfId": null, "reversalOfType": null, "reason": null,
+    "account": {"id":"{{conta}}","name":"Banco","type":"BANK","active":true},
+    "user": {"id":"{{autor}}","name":"Gestor"}
+  },
+  "payable": {
+    "id":"{{p}}","originalAmount":"100.00","settledAmount":"40.00",
+    "remainingAmount":"60.00","status":"PARTIALLY_SETTLED","overdue":true
+  }
+}
+```
+
+O histórico aceita todos os estados e inclui SETTLEMENT e REVERSAL existentes, mesmo com conta desativada. Cada item usa a mesma representação da criação. Os dados públicos da conta e do autor refletem os cadastros consultados. Ordenação por transactionDate DESC e id DESC. Somente page e limit são aceitos, ambos positivos, com limite máximo de 100. Exemplo sem lançamentos com paginação padrão:
+
+```json
+{"transactions":[],"pagination":{"page":1,"limit":20,"total":0,"totalPages":0}}
+```
+
+| HTTP | Motivo |
+| --- | --- |
+| 400 | Corpo, parâmetros, chave ou contexto obrigatório inválido ou ausente |
+| 401 | Autenticação ausente ou inválida |
+| 403 | Perfil sem acesso |
+| 404 | Empresa ou vínculo indisponível, título fora da direção ou escopo, conta ausente ou de outra empresa |
+| 409 | Conta inativa, chave divergente, excesso, histórico inconsistente, título cancelado ou quitado |
+| 500 | Falha interna com mensagem genérica |
+
+### Consistência
+
+A [ordem de travas](ARCHITECTURE.md#liquidações-financeiras) mantém reserva, transação imutável e atualização do título na mesma transação PostgreSQL. O valor liquidado precisa coincidir com a soma de SETTLEMENT menos REVERSAL. Divergência gera aviso com IDs da empresa e do título e conflito, sem reparo automático.
+
+OPEN começa em zero. Uma baixa até o saldo disponível soma ao liquidado e preserva o original. Saldo positivo mantém PARTIALLY_SETTLED e permite atraso se o vencimento já passou em America/Fortaleza. Saldo zero leva a SETTLED sem atraso. CANCELLED e SETTLED recusam baixas. Histórico bloqueia edição e cancelamento direto. Categoria, cliente ou fornecedor já associados podem estar inativos.
+
+A chave identifica uma operação por empresa. O fingerprint inclui operação, título, valor normalizado, conta, método e notas normalizadas. Reenvie a mesma chave e conteúdo após perda de resposta. O retorno 201 identifica a mesma transação e traz o estado atual do título, inclusive após quitação ou desativação da conta. Outra chave representa uma nova intenção. Falhas antes do commit liberam a chave.
+
+Nenhum saldo bancário é atualizado. Não há alteração de caixa, vendas, compras ou estoque. Cartões não criam parcelas, taxas ou recebíveis. Não há estorno via API, conciliação, juros, descontos, transferências ou integração comercial automática.
+
+### Verificação automatizada da Etapa 5
+
+[settlementCases.ts](../api/tests/settlementCases.ts) roda dentro de financialHttp após as verificações de isolamento. Em PostgreSQL 18 descartável, a rodada integrada da implementação aprovou 125 casos anteriores e 46 novos (23 por direção), totalizando 171 individuais. O executor contou 174 resultados com três agrupadores. Zero falhas, ignorados ou cancelados.
+
+| Grupo da execução anterior | Casos aprovados |
+| --- | ---: |
+| Caixa e vendas | 3 |
+| Compras e estoque | 10 |
+| Fundação financeira | 16 |
+| Categorias e contas financeiras | 36 |
+| Contas a pagar | 28 |
+| Contas a receber | 30 |
+| Migrations financeiras | 2 |
+| Liquidações de contas a pagar | 23 |
+| Liquidações de contas a receber | 23 |
+| **Total individual** | **171** |
+
+A suíte integrada não foi repetida no encerramento documental. Os comandos de integração e migrations abaixo registram o procedimento anterior no ambiente descartável.
+
+Os casos cobrem perfis, empresas, histórico líquido divergente e com estorno prévio, centavos, pagamentos por diferentes meios, vínculos inativos, paginação, reenvios e dados comerciais fictícios. Em cada direção houve seis disputas simultâneas e falhas induzidas após a reserva, o lançamento e a atualização do título, incluindo gatilho diferido no commit. Não houve ensaio de carga.
+
+Comandos em `api/` após configurar o ambiente protegido da seção [Validação e implantação](#validação-e-implantação). O status inicial indicou nove migrations pendentes no banco novo. Após deploy, o histórico ficou em dia e o diff vazio. Instalação limpa e atualização incremental passaram nos bancos exclusivos, incluindo as verificações de objetos SQL. Build, schema e tipagem estrita passaram.
+
+```powershell
+npm run build
+npx prisma validate
+npx tsc --ignoreConfig --noEmit --types node --strict --module NodeNext --target ES2022 --esModuleInterop --skipLibCheck (Get-ChildItem tests/*.ts).FullName
+npx prisma migrate status
+npx prisma migrate deploy
+npx prisma migrate status
+npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+node --import tsx --test --test-reporter=spec tests/financial.test.ts tests/financialMigrations.test.ts tests/cash.test.ts tests/purchase.test.ts tests/financialHttp.test.ts
+```
+
+### Homologação manual da Etapa 5
+
+O responsável pelo projeto aprovou **12 de 12 cenários** no Insomnia com base nos JSONs retornados pela API. Os códigos HTTP não foram informados durante a homologação. Os códigos do contrato e do roteiro abaixo são expectativas para reprodução.
+
+| Cenário aprovado | Resultado observado |
+| --- | --- |
+| 1. Caixa inicial | Foi registrada uma sessão fechada para comparação ao final. |
+| 2. Cadastro a pagar | OPEN com R$ 100,00 originais, R$ 0,00 liquidados e saldo de R$ 100,00. |
+| 3. Pagamento parcial | PIX de R$ 40,00 na conta bancária operacional. PARTIALLY_SETTLED com R$ 40,00 liquidados e saldo de R$ 60,00. |
+| 4. Histórico | Uma única transação de R$ 40,00 com dados e vínculos corretos. |
+| 5. Reenvio | A mesma chave e os mesmos dados retornaram a transação original. ID, valores, timestamps, estado do título e quantidade de transações permaneceram iguais. |
+| 6. Excesso | A tentativa de pagar R$ 61,00 com R$ 60,00 pendentes retornou “Valor superior ao saldo pendente.” Consultas posteriores confirmaram título e histórico intactos. |
+| 7. Quitação a pagar | Segundo pagamento de R$ 60,00. SETTLED com original e liquidado de R$ 100,00 e saldo zero. O histórico confirmou apenas R$ 40,00 e R$ 60,00. |
+| 8. Cadastro a receber | OPEN com R$ 100,00 originais, R$ 0,00 recebidos e saldo de R$ 100,00. Cliente e categoria vinculados corretamente. |
+| 9. Recebimento parcial | PIX de R$ 25,00. PARTIALLY_SETTLED com R$ 25,00 liquidados e saldo de R$ 75,00. |
+| 10. Quitação a receber | Segundo recebimento de R$ 75,00. SETTLED com original e liquidado de R$ 100,00 e saldo zero. |
+| 11. Bloqueios e integridade | As cinco verificações do recebível quitado passaram, conforme detalhado abaixo. |
+| 12. Caixa final | A única sessão consultada permaneceu igual à referência inicial. |
+
+**Cenário 11 — recebível quitado**
+
+- **A.** A tentativa de receber mais R$ 1,00 retornou “Título cancelado ou já liquidado.”
+- **B e C.** A alteração do original de R$ 100,00 para R$ 150,00 e o cancelamento direto retornaram, cada um, “O estado, a origem ou o histórico do título impede esta operação.”
+- **D.** A nova consulta confirmou SETTLED e preservação de valores, cliente, categoria, timestamps e demais campos. Os campos de cancelamento continuaram nulos.
+- **E.** O histórico manteve exatamente dois recebimentos, de R$ 25,00 e R$ 75,00, com os mesmos identificadores, valores, observações, timestamps e vínculos.
+
+**Cenários 1 e 12 — comparação da sessão**
+
+| Campo | Inicial | Final |
+| --- | ---: | ---: |
+| openingAmount | 100,00 | 100,00 |
+| expectedClosingAmount | 181,80 | 181,80 |
+| closingAmount | 180,00 | 180,00 |
+| difference | -1,80 | -1,80 |
+| status | CLOSED | CLOSED |
+| Total de sessões | 1 | 1 |
+
+Identificadores, timestamps, observações, responsáveis, dados do caixa e paginação também permaneceram iguais.
+
+A homologação quitou dois títulos em quatro transações, com R$ 100,00 pagos e R$ 100,00 recebidos. Os R$ 200,00 brutos representam exclusivamente registros de teste, sem movimentação bancária real. Não se identificaram duplicidades ou alterações indevidas nos títulos consultados. A comparação manual do caixa abrangeu uma sessão. A suíte automatizada complementa esses cenários. O escopo não incluiu auditoria independente de segurança, teste de carga ou validação em produção.
+
+### Insomnia — roteiro de reprodução da Etapa 5
+
+Este roteiro propõe uma variante com caixa aberto, recebimento parcial em dinheiro externo e bloqueios nas duas direções. Na homologação acima, a sessão estava fechada, o recebimento parcial foi por PIX e as cinco verificações do cenário 11 se referiam ao recebível.
+
+Execute uma requisição por vez com OWNER ou ADMIN em empresa de homologação. Use títulos novos, uma sessão de caixa aberta sem outras operações durante o roteiro e categorias ativas da direção correta.
+
+- Defina `{{base}}` como `http://localhost:3333/api`, `{{f}}` como `{{base}}/financial`, `{{caixa}}` como ID do caixa físico e `{{conta}}` como ID de uma conta financeira ativa. Defina `{{despesa}}` e `{{receita}}` como IDs das categorias PAYABLE e RECEIVABLE.
+- **L** inclui `Authorization: Bearer {{token}}` e `x-company-id: {{empresa}}`. **E** inclui L, `Content-Type: application/json` e `Idempotency-Key` com o valor indicado na tabela. Para outra rodada, troque o prefixo e5- em todas as chaves. Preserve a repetição no passo 5.
+- Guarde os IDs devolvidos sem as aspas. Compare os valores monetários como strings de duas casas. Em cada 201 de baixa confira empresa, título, conta, usuário, método, tipo SETTLEMENT, horário do servidor e ausência de dados de estorno. Confira o ID e valor original do título em todas as respostas.
+
+| Cenário | Requisição | Headers | JSON | HTTP e conferência |
+| --- | --- | --- | --- | --- |
+| 1. Referência do caixa | `GET {{base}}/cash/current?cashRegisterId={{caixa}}` | L | — | 200. Salve session.id, status e totals completos, incluindo expectedCash. |
+| 2. Criar despesa | `POST {{f}}/payables` | E `e5-p-nova` | `{"description":"Despesa E5","originalAmount":"100.00","issueDate":"2020-01-01","dueDate":"2020-02-01","categoryId":"{{despesa}}"}` | 201. Guarde payable.id em {{p}}. OPEN, liquidado 0.00, saldo 100.00. |
+| 3. Pagar parte | `POST {{f}}/payables/{{p}}/settlements` | E `e5-p-40` | `{"amount":"40.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 201. Guarde transaction.id em {{t1}}. PARTIALLY_SETTLED, liquidado 40.00, saldo 60.00, overdue verdadeiro. |
+| 4. Conferir pagamento | `GET {{f}}/payables/{{p}}/transactions` | L | — | 200. pagination.total 1, único ID {{t1}}, PIX 40.00. |
+| 5. Reenviar passo 3 | `POST {{f}}/payables/{{p}}/settlements` | E `e5-p-40` | `{"amount":"40.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 201. Mesmo {{t1}}, datas e valores do passo 3. |
+| 6. Exceder saldo | `POST {{f}}/payables/{{p}}/settlements` | E `e5-p-excesso` | `{"amount":"61.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 409. Saldo insuficiente. Nenhuma baixa adicional. |
+| 7. Quitar despesa | `POST {{f}}/payables/{{p}}/settlements` | E `e5-p-60` | `{"amount":"60.00","financialAccountId":"{{conta}}","paymentMethod":"TRANSFER"}` | 201. Guarde {{t2}} distinto de {{t1}}. SETTLED, liquidado 100.00, saldo 0.00, overdue falso. |
+| 8. Criar receita | `POST {{f}}/receivables` | E `e5-r-nova` | `{"description":"Receita E5","originalAmount":"100.00","issueDate":"2020-01-01","dueDate":"2020-02-01","categoryId":"{{receita}}"}` | 201. Guarde receivable.id em {{r}}. OPEN, liquidado 0.00, saldo 100.00. |
+| 9. Receber parte | `POST {{f}}/receivables/{{r}}/settlements` | E `e5-r-25` | `{"amount":"25.00","financialAccountId":"{{conta}}","paymentMethod":"CASH"}` | 201. Guarde {{t3}}. PARTIALLY_SETTLED, liquidado 25.00, saldo 75.00, overdue verdadeiro. Dinheiro externo. |
+| 10. Quitar receita | `POST {{f}}/receivables/{{r}}/settlements` | E `e5-r-75` | `{"amount":"75.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 201. Guarde {{t4}}. SETTLED, liquidado 100.00, saldo 0.00, overdue falso. |
+| 11. Tentar nova baixa | `POST {{f}}/payables/{{p}}/settlements` | E `e5-p-extra` | `{"amount":"1.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 409. Título quitado. |
+| 11. Tentar edição | `PUT {{f}}/payables/{{p}}` | E `e5-p-editar` | `{"originalAmount":"150.00"}` | 409. Original preservado. |
+| 11. Tentar cancelamento | `PATCH {{f}}/payables/{{p}}/cancel` | E `e5-p-cancelar` | `{"reason":"Teste de bloqueio"}` | 409. Quitação preservada. |
+| 11. Conferir título | `GET {{f}}/payables/{{p}}` | L | — | 200. Mesmo ID, SETTLED, original e liquidado 100.00, saldo 0.00, cancelledAt nulo. |
+| 11. Conferir histórico | `GET {{f}}/payables/{{p}}/transactions?page=1&limit=20` | L | — | 200. pagination.total 2. Compare IDs e valores de {{t2}} 60.00 e {{t1}} 40.00. |
+| 11. Tentar nova baixa | `POST {{f}}/receivables/{{r}}/settlements` | E `e5-r-extra` | `{"amount":"1.00","financialAccountId":"{{conta}}","paymentMethod":"PIX"}` | 409. Título quitado. |
+| 11. Tentar edição | `PUT {{f}}/receivables/{{r}}` | E `e5-r-editar` | `{"originalAmount":"150.00"}` | 409. Original preservado. |
+| 11. Tentar cancelamento | `PATCH {{f}}/receivables/{{r}}/cancel` | E `e5-r-cancelar` | `{"reason":"Teste de bloqueio"}` | 409. Quitação preservada. |
+| 11. Conferir título | `GET {{f}}/receivables/{{r}}` | L | — | 200. Mesmo ID, SETTLED, original e liquidado 100.00, saldo 0.00, cancelledAt nulo. |
+| 11. Conferir histórico | `GET {{f}}/receivables/{{r}}/transactions?page=1&limit=20` | L | — | 200. pagination.total 2. Compare IDs e valores de {{t4}} 75.00 e {{t3}} 25.00. |
+| 12. Comparar caixa | `GET {{base}}/cash/current?cashRegisterId={{caixa}}` | L | — | 200. Mesma sessão e status. Todos os campos de totals devem coincidir com o passo 1. |

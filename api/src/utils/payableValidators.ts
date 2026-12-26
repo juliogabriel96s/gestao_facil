@@ -1,4 +1,4 @@
-import { FinancialEntryStatus, type FinancialEntryType, Prisma } from "../generated/prisma/client";
+import { FinancialEntryStatus, type FinancialEntryType, PaymentMethod, Prisma } from "../generated/prisma/client";
 import { validatePaginationQuery, type PaginationQuery, type ValidationResult } from "./validators";
 import { validId, validRequestId } from "./financialValidators";
 
@@ -47,6 +47,49 @@ function text(value: unknown, limit: number) {
   if (normalized.length && normalized.length <= limit) return normalized;
 }
 
+function money(amount: unknown): ValidationResult<string> {
+  if (typeof amount !== "string" || !/^\d{1,10}(?:\.\d{1,2})?$/.test(amount)) {
+    return invalid("Informe um valor decimal em texto com até 10 inteiros e 2 casas decimais.");
+  }
+  const decimal = new Prisma.Decimal(amount);
+  if (!decimal.gt(0)) return invalid("O valor deve ser positivo.");
+  return { valid: true, data: decimal.toFixed(2) };
+}
+
+export interface Settlement {
+  requestId: string;
+  amount: string;
+  financialAccountId: string;
+  paymentMethod: PaymentMethod;
+  notes: string | null;
+}
+
+export function validateSettlement(requestId: string | undefined, body: unknown): ValidationResult<Settlement> {
+  if (!validRequestId(requestId)) return invalid("Idempotency-Key ausente ou inválida.");
+  if (!body || typeof body !== "object" || Array.isArray(body)
+    || Object.keys(body).some(k => !["amount", "financialAccountId", "paymentMethod", "notes"].includes(k))) {
+    return invalid("Corpo ou campos inválidos.");
+  }
+  const input = body as Record<string, unknown>;
+  const amount = money(input.amount);
+  if (!amount.valid) return amount;
+  const { financialAccountId } = input;
+  if (!validId(financialAccountId)) return invalid("Conta financeira inválida.");
+  const paymentMethod = Object.values(PaymentMethod).find(method => method === input.paymentMethod);
+  if (!paymentMethod) return invalid("Forma de pagamento inválida.");
+  const notes = input.notes == null ? null : text(input.notes, 2000);
+  if (notes === undefined) return invalid("Observações inválidas (até 2000 caracteres).");
+  return { valid: true, data: { requestId, amount: amount.data, financialAccountId, paymentMethod, notes } };
+}
+
+export function validateHistory(query: Record<string, unknown>): ValidationResult<PaginationQuery> {
+  const page = validatePaginationQuery(query);
+  if (!page.valid) return page;
+  if (Object.keys(query).some(k => k !== "page" && k !== "limit")
+    || (page.data.page - 1) * page.data.limit > 2147483647) return invalid("Paginação inválida.");
+  return page;
+}
+
 const editable = ["description", "notes", "originalAmount", "issueDate", "dueDate", "categoryId"];
 
 export function validateEntryWrite(type: FinancialEntryType, action: EntryWrite["action"], id: string | undefined,
@@ -73,13 +116,9 @@ export function validateEntryWrite(type: FinancialEntryType, action: EntryWrite[
     if (data.notes === undefined) return invalid("Observações inválidas (até 2000 caracteres).");
   }
   if (input.originalAmount !== undefined) {
-    const amount = input.originalAmount;
-    if (typeof amount !== "string" || !/^\d{1,10}(?:\.\d{1,2})?$/.test(amount)) {
-      return invalid("Informe um valor decimal em texto com até 10 inteiros e 2 casas decimais.");
-    }
-    const decimal = new Prisma.Decimal(amount);
-    if (!decimal.gt(0)) return invalid("O valor deve ser positivo.");
-    data.originalAmount = decimal.toFixed(2);
+    const amount = money(input.originalAmount);
+    if (!amount.valid) return amount;
+    data.originalAmount = amount.data;
   }
   for (const field of ["issueDate", "dueDate"] as const) {
     if (input[field] === undefined) continue;
