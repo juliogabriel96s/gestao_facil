@@ -294,6 +294,16 @@ A [Etapa 6](FINANCIAL.md#etapa-6) foi [homologada e encerrada](FINANCIAL.md#homo
 4. Insira REVERSAL com o valor original. A FK composta confere os vínculos históricos. O índice único de reversalOfId impede duplicidade mesmo fora do fluxo normal. O gatilho de imutabilidade protege as duas linhas. Não é preciso bloquear a conta para exigir atividade, pois desativação e correção histórica são compatíveis.
 5. Subtraia o valor com Decimal e atualize liquidado e situação dentro da mesma transação. Qualquer falha antes da confirmação desfaz também o lançamento e a reserva. O cliente pode então reutilizar a chave. A correção não grava dados comerciais ou de caixa.
 
+### Parcelamentos manuais
+
+A [homologação da Etapa 7](FINANCIAL.md#homologação-manual-da-etapa-7) foi aprovada. Uma página de 100 grupos de 120 parcelas pode envolver 12.000 títulos no processamento interno. O carregamento em lote evita consultas por grupo (N+1). O desempenho em volumes representativos de produção ainda precisa ser medido na Etapa 12.
+
+O [controller](../api/src/controllers/installmentController.ts) compartilha as rotas por direção. O [validador](../api/src/utils/installmentValidators.ts) reutiliza os contratos dos títulos e gera o cronograma mensal em UTC com divisão inteira em centavos. O [serviço](../api/src/services/installmentService.ts) agrega os saldos líquidos das parcelas e valida o cronograma. Veja os [contratos da Etapa 7](FINANCIAL.md#etapa-7).
+
+FinancialInstallmentGroup guarda a referência original. Cada FinancialEntry representa uma obrigação. A FK composta garante empresa, direção e origem comuns, e a posição é única por empresa e grupo. O [model](../api/src/models/installmentModel.ts) aplica os filtros relacionais antes de paginar. Para o estado parcial, exige algum valor liquidado e alguma pendência, inclusive em parcelas distintas. Contagem, página e relações usam Repeatable Read. Apenas as parcelas da página são carregadas em lote, com limite de 100 grupos de até 120 parcelas válidas. O detalhe também usa uma visão consistente.
+
+Cada escrita reserva FinancialRequest na transação, com resourceId do grupo e impressão SHA-256 do conteúdo normalizado, incluindo o ID no cancelamento. O replay revalida o acesso e lê o grupo atual. Na criação, a categoria e a contraparte informada recebem FOR SHARE nessa ordem antes da inserção do grupo e do lote de títulos. No cancelamento, FOR UPDATE bloqueia o grupo e depois suas parcelas em ordem de ID. Liquidação e estorno travam apenas o título alvo antes de operar e não pedem a trava do grupo. A atualização exige ausência de transações em cada parcela. Se a contagem afetada divergir, a exceção desfaz todas as alterações e a reserva. Nenhum saldo é persistido no agrupador.
+
 ## 15. Validação e erros
 
 [validators.ts](../api/src/utils/validators.ts) concentra tipos, normalização, validação de corpos, datas, filtros e paginação. O controller verifica `valid` em `ValidationResult` antes de acessar `data` e também verifica parâmetros da rota. O serviço pode rejeitar uma entrada sintaticamente válida por estado, vínculo ou saldo.

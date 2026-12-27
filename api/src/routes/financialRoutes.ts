@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { handleGroup } from "../controllers/installmentController";
 import { handle, handleEntry } from "../controllers/financialController";
 import { authMiddleware } from "../middlewares/authMiddleware";
 import { companyMiddleware } from "../middlewares/companyMiddleware";
@@ -16,6 +17,11 @@ for (const [path, resource] of [["/categories", "category"], ["/accounts", "acco
 }
 
 for (const [path, type] of [["/payables", "PAYABLE"], ["/receivables", "RECEIVABLE"]] as const) {
+  const groups = path + "/installments";
+  routes.post(groups, handleGroup(type, "create"));
+  routes.get(groups, handleGroup(type, "list"));
+  routes.get(groups + "/:id", handleGroup(type, "details"));
+  routes.patch(groups + "/:id/cancel", handleGroup(type, "cancel"));
   routes.post(path, handleEntry(type, "create"));
   routes.get(path, handleEntry(type, "list"));
   routes.get(path + "/:id", handleEntry(type, "details"));

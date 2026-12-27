@@ -23,7 +23,7 @@ export function authorizeEntry(context: AuthorizedCompanyContext, writing: boole
   assertCompanyRole(context.membership, roles);
 }
 
-function present(row: model.Entry, today: Date) {
+export function present(row: model.Entry, today: Date) {
   const pending = row.status === "OPEN" || row.status === "PARTIALLY_SETTLED";
   const remaining = pending ? row.originalAmount.minus(row.settledAmount) : new Prisma.Decimal(0);
   return {
@@ -52,7 +52,7 @@ export async function details(context: AuthorizedCompanyContext, type: Financial
   return present(row ?? missing(), businessDay());
 }
 
-async function validateLinks(tx: Prisma.TransactionClient, type: FinancialEntryType, companyId: string, data: EntryInput,
+export async function validateLinks(tx: Prisma.TransactionClient, type: FinancialEntryType, companyId: string, data: EntryInput,
   previous?: EntryInput) {
   if (data.dueDate < data.issueDate) throw new FinancialError("Vencimento anterior à emissão.", 400);
   if (data.categoryId !== previous?.categoryId) {

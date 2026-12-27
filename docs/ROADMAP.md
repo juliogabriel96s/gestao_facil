@@ -84,7 +84,7 @@ Cada fase indica o resultado esperado, a prioridade, os pré-requisitos, o risco
   - Dependência — Títulos a receber. Aceite — Distinguir receita avulsa de venda já recebida. Risco — Dupla contabilização.
 - [x] **Categorias e contas financeiras** — Concluída a Etapa 2 · P1
   - Dependência — Empresa. Aceite — Filtrar por categoria e preservar histórico após inativação. Risco — Reclassificação indevida.
-- [ ] **Parcelamentos para dividir obrigações** — Planejado para versões futuras · P2
+- [x] **Parcelamentos para dividir obrigações** — Parcelamentos manuais homologados · P2
   - Dependência — Títulos e vencimentos. Aceite — Soma das parcelas igual ao original inclusive centavo residual. Risco — Arredondamento.
 - [ ] **Vencimentos para priorizar cobranças e pagamentos** — Pendente · P1
   - Dependência — Títulos e calendário local. Aceite — Separar vencido, hoje e futuro sem incluir quitados. Risco — Mudança de data por fuso.
@@ -333,7 +333,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 ## Próximas tarefas — Financeiro
 
-**Etapa 0 — Estabilização do recebimento de compras. Concluída nos cenários testados.**
+**Etapa 0 — Estabilização do módulo de compras. Concluída nos cenários testados.**
 
 - Na execução integrada em PostgreSQL temporário, o executor registrou 14 aprovações, incluindo o agrupador dos dez cenários de compras e estoque. Nenhuma falha ou cenário pulado. O responsável pelo projeto confirmou os 12 passos manuais no Insomnia.
 - No encerramento, a auditoria somente de leitura no desenvolvimento encontrou duas compras recebidas, quatro itens e quatro entradas compatíveis. Não identificou divergências, duplicações ou relações entre empresas distintas no recorte verificado. Não havia compras pendentes nessa fotografia.
@@ -343,7 +343,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — 7 de 13 etapas concluídas e 6 restantes. Os 53,8% refletem a contagem de etapas, sem ponderação por esforço, tempo ou complexidade. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — Etapas 0 a 7 concluídas, 8 de 13 no total e 5 restantes. Os 61,5% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
 **[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração com compras permanece pendente.
 
@@ -357,20 +357,21 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 ### Ordem sugerida e critérios de aceitação
 
-1. [x] **Etapa 0.** Estabilizar o recebimento e verificar rollback, concorrência, isolamento e repetição.
-2. [x] **Etapa 1.** Modelar títulos, grupos, contas, categorias, transações e idempotência. Verificar isolamento, restrições, preservação de registros e ausência de geração retroativa nos bancos descartáveis.
+1. [x] **Etapa 0 — Estabilização do módulo de compras.** Estabilizar o recebimento e verificar rollback, concorrência, isolamento e repetição.
+2. [x] **Etapa 1 — Fundação do módulo financeiro.** Modelar títulos, grupos, contas, categorias, transações e idempotência. Verificar isolamento, restrições, preservação de registros e ausência de geração retroativa nos bancos descartáveis.
    - [x] **Etapa 1.1.** Aplicar no desenvolvimento local, validar o catálogo e confirmar a preservação dos dados sem geração retroativa de títulos.
-3. [x] **Etapa 2.** Implementar e homologar categorias e contas financeiras, incluindo contrato e autorização.
-4. [x] **Etapa 3.** Cadastrar, listar, consultar, editar e cancelar títulos manuais a pagar. Calcular saldo e atraso e filtrar por fornecedor e vencimento.
-5. [x] **Etapa 4.** Contas a receber. Homologados cadastro, consulta, edição, atraso, reenvio, cancelamento e preservação do caixa. Totais por situação continuam previstos para entrega futura. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
+3. [x] **Etapa 2 — Categorias e contas financeiras.** Implementar e homologar categorias e contas financeiras, incluindo contrato e autorização.
+4. [x] **Etapa 3 — Contas a pagar.** Cadastrar, listar, consultar, editar e cancelar títulos manuais a pagar. Calcular saldo e atraso e filtrar por fornecedor e vencimento.
+5. [x] **Etapa 4 — Contas a receber.** Homologados cadastro, consulta, edição, atraso, reenvio, cancelamento e preservação do caixa. Totais por situação continuam previstos para entrega futura. O saldo aberto deve ser o valor original menos baixas efetivas. Vencimento e quitação são dimensões distintas.
 6. [x] **Etapa 5 — Liquidações financeiras.** Pagamentos e recebimentos parciais e integrais, reenvio, bloqueios e independência do caixa homologados.
 7. [x] **Etapa 6 — Estornos financeiros.** Homologados estornos integrais, preservação do histórico, recálculo de saldos, reenvios, bloqueios e preservação da sessão de caixa consultada.
-8. [ ] **Etapa 7 — Parcelamentos financeiros.** Próxima etapa, ainda não iniciada. Aguarda autorização.
-9. [ ] **Etapa 8 — Resumo financeiro e fluxo de caixa.** Exibir previsto e realizado separadamente, sem duplicar origens.
+8. [x] **[Etapa 7 — Parcelamentos financeiros](FINANCIAL.md#etapa-7).** Encerrada com oito rotas novas, 36 endpoints financeiros, 285 testes individuais e [23 cenários manuais aprovados](FINANCIAL.md#homologação-manual-da-etapa-7).
+9. [ ] **Etapa 8 — Resumo financeiro e fluxo de caixa.** Próxima etapa, ainda não iniciada. Aguarda autorização. Exibir previsto e realizado separadamente, sem duplicar origens.
 10. [ ] **Etapa 9 — Integração financeira com compras.** Definir evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente.
-11. [ ] **Etapa 10 — Integração com vendas a prazo.** Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.
-12. [ ] **Etapa 11 — Integração com caixa operacional.** Definir a conciliação de numerário da sessão. Até lá, manter as baixas externas à gaveta, sem suprimentos ou sangrias automáticos.
+11. [ ] **Etapa 10 — Integração financeira com vendas a prazo.** Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.
+12. [ ] **Etapa 11 — Integração com o caixa físico.** Definir a conciliação de numerário da sessão. Até lá, manter as baixas externas à gaveta, sem suprimentos ou sangrias automáticos.
 13. [ ] **Etapa 12 — Validação final e documentação.** Pendente.
+   - [ ] Testar desempenho e escalabilidade com grandes volumes de parcelamentos e grupos de 120 parcelas. Variar paginação até 100 grupos e filtros combinados. Medir consumo de memória, tempo de resposta e concorrência e examinar as consultas e os planos de execução no PostgreSQL.
 
 ### Homologação das próximas etapas
 

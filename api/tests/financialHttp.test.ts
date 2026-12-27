@@ -1,4 +1,5 @@
 import { testReversals } from "./reversalCases";
+import { testInstallments } from "./installmentCases";
 import { testSettlements } from "./settlementCases";
 import { once } from "node:events";
 import app from "../src/app";
@@ -353,4 +354,5 @@ test("HTTP financeiro em PostgreSQL descartável", {
   await testReceivables(t, call, userId);
   await testSettlements(t, call, userId);
   await testReversals(t, call, userId);
+  await testInstallments(t, call, userId);
 });

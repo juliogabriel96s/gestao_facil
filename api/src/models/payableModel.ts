@@ -6,7 +6,7 @@ import type { EntryFilters, EntryInput } from "../utils/payableValidators";
 import type { Reservation } from "./financialModel";
 
 const party = { select: { id: true, name: true, active: true } };
-function relations(type: FinancialEntryType) {
+export function relations(type: FinancialEntryType) {
   return {
     category: { select: { id: true, name: true, active: true, type: true } },
     ...(type === "PAYABLE" ? { supplier: party } : { customer: party }),

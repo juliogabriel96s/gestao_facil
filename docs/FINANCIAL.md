@@ -728,7 +728,7 @@ Execute uma requisição por vez com OWNER ou ADMIN em empresa de homologação.
 
 ## Etapa 6
 
-**Etapa 6 oficialmente encerrada.** A API financeira possui 28 endpoints. O [roadmap](ROADMAP.md#próximas-tarefas--financeiro) registra 7 de 13 etapas concluídas (53,8% por quantidade de etapas). A Etapa 7, de parcelamentos financeiros, ainda não foi iniciada.
+**Etapa 6 oficialmente encerrada.** A API financeira chegou a 28 endpoints nessa etapa. O [roadmap](ROADMAP.md#próximas-tarefas--financeiro) registra o progresso atual. Consulte a [Etapa 7](#etapa-7) para os parcelamentos manuais.
 
 | Método e URL | Resultado |
 | --- | --- |
@@ -876,3 +876,148 @@ Execute uma requisição por vez em homologação com OWNER ou ADMIN. Use os doi
 | 14. Saldo da receita | `GET {{base}}/financial/receivables/{{r}}` | L | — | 200. OPEN, 0.00 / 100.00, sem alterações desde o passo 11. |
 | 14. Histórico da receita | `GET {{base}}/financial/receivables/{{r}}/transactions` | L | — | 200. Quatro itens. Duas baixas e dois estornos de 25.00 e 75.00. Líquido zero. |
 | 15. Comparar caixa | `GET {{base}}/cash/sessions` | L | — | 200. Confira os mesmos campos e a paginação do passo 1. Sem operação concorrente no caixa, devem coincidir. |
+
+## Etapa 7
+
+### Parcelamentos manuais
+
+Use `D` igual a `/api/financial/payables` para pagar ou `/api/financial/receivables` para receber. As quatro operações por direção somam oito rotas novas, totalizando 36 endpoints financeiros. As rotas de grupos precedem as de títulos por ID.
+
+| Método e caminho | Sucesso | Corpo da resposta |
+| --- | --- | --- |
+| POST D/installments | 201 | message e installmentGroup |
+| GET D/installments | 200 | installmentGroups e pagination |
+| GET D/installments/:id | 200 | installmentGroup |
+| PATCH D/installments/:id/cancel | 200 | message e installmentGroup |
+
+Use os headers de autenticação e empresa da Etapa 6. OWNER e ADMIN podem ler e escrever. MANAGER só lê. CASHIER e EMPLOYEE não têm acesso. A empresa e o responsável vêm da sessão e do vínculo ativo. Nas escritas, envie JSON com Content-Type application/json e Idempotency-Key obrigatória nas mesmas condições da Etapa 6. Cada chave vale na empresa para uma operação entre `payable.installment.create`, `payable.installment.cancel`, `receivable.installment.create` e `receivable.installment.cancel`.
+
+**Corpos para criação**. Substitua as variáveis por IDs ativos da mesma empresa e da direção correta. A contraparte pode ser omitida ou nula. O campo da outra direção é proibido.
+
+```json
+{
+  "description": "Compra parcelada de equipamentos",
+  "notes": "Homologação manual",
+  "totalAmount": "1000.00",
+  "installmentCount": 3,
+  "issueDate": "2026-12-27",
+  "firstDueDate": "2027-01-31",
+  "categoryId": "{{categoriaP}}",
+  "supplierId": "{{fornecedor}}"
+}
+```
+
+```json
+{
+  "description": "Recebimento parcelado de cliente",
+  "notes": null,
+  "totalAmount": "500.00",
+  "installmentCount": 3,
+  "issueDate": "2026-12-27",
+  "firstDueDate": "2027-01-31",
+  "categoryId": "{{categoriaR}}",
+  "customerId": "{{cliente}}"
+}
+```
+
+Descrição obrigatória até 255 unidades UTF-16, observações opcionais até 2000, textos aparados. A categoria é obrigatória. Rejeitam-se campos extras, inclusive companyId. A quantidade deve ser um inteiro JSON de 2 a 120. O total deve ser texto decimal positivo com até dez dígitos inteiros e até duas casas decimais, no máximo 9999999999.99. O quociente inteiro em centavos precisa ser positivo. A última parcela absorve todo o resto. A soma é conferida antes da confirmação.
+
+As datas civis YYYY-MM-DD vão de 0001-01-01 a 9999-12-31, inclusive a última parcela. O primeiro vencimento não pode anteceder a emissão. Cada mês usa o dia original limitado ao último dia daquele mês, sem ajustar feriados ou fins de semana. Uma parcela com saldo pendente vence em atraso a partir do dia seguinte ao vencimento em America/Fortaleza.
+
+**Resposta**. O grupo contém id, companyId, type, origin, description, notes, totalAmount, installmentCount, issueDate, firstDueDate, createdById, createdAt, updatedAt, category e supplier ou customer. Os dados comuns das parcelas fornecem observações e relações, inclusive após desativação. O detalhe e as escritas incluem installments em ordem de installmentNumber, com a representação do título individual, installmentGroupId e installmentNumber. A mensagem de sucesso das escritas é “Operação realizada com sucesso.”.
+
+| Campo calculado | Regra |
+| --- | --- |
+| settledAmount | Soma dos líquidos dos títulos após estornos |
+| remainingAmount | Soma dos saldos pendentes, excluindo canceladas |
+| overdueAmount | Parte pendente vencida |
+| cancelledAmount | Valor original cancelado |
+| openCount, partiallySettledCount, settledCount, cancelledCount, overdueCount | Contagens por situação e por atraso. Atraso pode coincidir com abertura ou liquidação parcial. |
+| status | CANCELLED se todas canceladas, OPEN se líquido zero sem cancelamento, SETTLED se todas liquidadas, PARTIALLY_SETTLED se há líquido e pendência |
+
+Dinheiro sai em texto com duas casas. O total original equivale à soma de liquidado, pendente e cancelado. O grupo não acrescenta valor às listagens de títulos. Dados incompatíveis de estrutura, cronograma, totais ou cancelamento misto detectados na leitura geram 409 sem reparo automático.
+
+**Filtros de lista**. Combine status, categoryId, supplierId ou customerId conforme a direção, overdue (true ou false), search por trecho literal da descrição sem distinguir caixa, issueDateFrom, issueDateTo, firstDueDateFrom e firstDueDateTo com extremos inclusivos. Aplique page a partir de 1 e limit de 1 a 100, padrão 20. A resposta omite installments e inclui pagination com page, limit, total e totalPages. A ordem é firstDueDate e id ascendentes. Detalhes e escritas não aceitam parâmetros de consulta.
+
+**Operações**. Use o ID da parcela para as liquidações da Etapa 5 e os estornos da Etapa 6, inclusive fora da sequência. A parcela não aceita edição nem cancelamento individual. Para corrigir um grupo manual sem histórico, cancele-o integralmente e crie outro. O PATCH recebe apenas `{"reason":"Parcelamento cadastrado incorretamente"}` com motivo de 1 a 500 unidades UTF-16 após aparar. Exige todas as parcelas OPEN, líquido zero e nenhuma transação, mesmo estornada. Cada parcela preserva valor e vínculos e registra CANCELLED, cancelledById, cancelledAt e cancelReason. Nenhum lançamento fictício é criado.
+
+O replay com a mesma chave e dados normalizados devolve o estado atual do mesmo grupo com o código de sucesso original. Uma nova chave para cancelar grupo já cancelado gera conflito. Os erros usam error e podem incluir details de validação. HTTP 400 indica entrada ou chave inválida, 401 autenticação ausente ou inválida, 403 acesso negado, 404 recurso fora do escopo ou ausente, 409 conflito de estado, cadastro inativo, integridade ou chave reutilizada com dados diferentes e 500 erro interno genérico.
+
+Não há juros, encargos, edição de grupo, reativação, reparcelamento, cancelamento parcial, baixa ou estorno coletivo, saldo de conta, caixa consolidado ou integração comercial automática.
+
+### Verificação automatizada da Etapa 7
+
+**Etapa 7 oficialmente encerrada.** O progresso oficial é de 8 de 13 etapas concluídas (61,5% por quantidade). A Etapa 8 ainda não foi iniciada. Os resultados abaixo são da implementação. No encerramento documental passaram novamente o build, a validação Prisma e a tipagem estrita dos testes. A suíte integrada completa não foi reexecutada.
+
+A lista processa em lote as parcelas da página, sem consultas N+1 por grupo. O máximo de 100 grupos de 120 parcelas pode envolver 12.000 títulos. A validação de desempenho em escala de produção está pendente na [Etapa 12](ROADMAP.md#próximas-tarefas--financeiro).
+
+A execução das cinco suítes conforme a [preparação isolada](#validação-e-implantação) e os [comandos da Etapa 5](#verificação-automatizada-da-etapa-5) em PostgreSQL 18 descartável aprovou 288 resultados do Node.js, incluindo três agrupadores. Foram 285 testes individuais, 221 anteriores e 64 novos em [installmentCases.ts](../api/tests/installmentCases.ts), 32 por direção. Zero falhas, ignorados ou cancelados.
+
+Por direção houve oito disputas HTTP ou de cadastro com escrita concorrente e sete induções de falha por gatilhos temporários. As falhas cobriram reserva, grupo, segunda e última parcelas, confirmação diferida, atualização de parcela no cancelamento e confirmação após as atualizações. Houve conferência de rollback e reutilização da chave. Os testes não simulam carga de produção nem esgotam todas as ordens de execução.
+
+Passaram build, Prisma validate, tipagem estrita dos testes, instalação limpa e atualização incremental das nove migrations, status final e diff estrutural. A conferência direta incluiu 13 CHECKs financeiros, índice de expressão de categoria, gatilho de imutabilidade, CashSession_one_open e CashMovement_positive.
+
+### Homologação manual da Etapa 7
+
+**23 de 23 cenários aprovados no Insomnia.** O responsável pelo projeto apresentou os corpos das respostas. Alguns cenários envolveram várias requisições. Os códigos HTTP não foram informados nas evidências manuais. O roteiro abaixo indica os códigos esperados pelo contrato, com cobertura complementar dos testes HTTP automatizados.
+
+| Cenários aprovados | Evidência observada |
+| --- | --- |
+| 1 e 23 | A consulta inicial e a final retornaram a mesma sessão de caixa e a mesma paginação. |
+| 2 a 5 | Criação, detalhe, repetição idempotente e listagem da despesa confirmaram o grupo e as parcelas sem duplicação. |
+| 6 a 10 | Baixa parcial de R$ 100,00, conferência do resumo, complemento de R$ 233,33 e estorno desse complemento devolveram a primeira parcela à situação parcial. O resumo voltou a indicar R$ 900,00 em aberto. |
+| 11 | O histórico financeiro e a liquidação parcial impediram o cancelamento da despesa. |
+| 12 a 15 | Criação e detalhe da receita confirmaram a distribuição. A liquidação das três parcelas levou o grupo a SETTLED. |
+| 16 | O estorno de R$ 166,68 reabriu a terceira parcela e o grupo voltou a PARTIALLY_SETTLED. |
+| 17 a 20 | Um grupo separado foi criado e cancelado integralmente. A repetição preservou identificadores, valores, vencimentos, responsáveis, motivos e timestamps. A tentativa de liquidar uma parcela cancelada foi bloqueada. |
+| 21 | O acesso entre empresas foi bloqueado. |
+| 22 | Os grupos e as parcelas foram conferidos com os históricos selecionados abaixo. |
+
+**Posição final em reais**
+
+| Grupo | Original | Parcelas | Líquido | Pendente | Cancelado | Situação |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| A pagar | 1.000,00 | 333,33 + 333,33 + 333,34 | 100,00 | 900,00 | 0,00 | PARTIALLY_SETTLED, uma parcial e duas abertas |
+| A receber | 500,00 | 166,66 + 166,66 + 166,68 | 333,32 | 166,68 | 0,00 | PARTIALLY_SETTLED, duas liquidadas e uma aberta |
+| Cancelado | 200,00 | 100,00 + 100,00 | 0,00 | 0,00 | 200,00 | CANCELLED, duas canceladas |
+
+A despesa venceu em 31/01, 28/02 e 31/03 de 2027. O histórico consultado da primeira parcela preservou as duas liquidações e o estorno. Na receita, os três históricos foram conferidos individualmente, com R$ 500,00 brutos e R$ 166,68 estornados. Os dois históricos do grupo cancelado estavam vazios.
+
+**Caixa físico.** A única sessão retornada permaneceu CLOSED, com abertura de R$ 100,00, fechamento de R$ 180,00 e valor esperado de R$ 181,80. A diferença anterior de −R$ 1,80 permaneceu igual. Identificadores, responsáveis, observações e timestamps também coincidiram. A comparação se limita à sessão consultada.
+
+### Insomnia — roteiro da Etapa 7
+
+Para reproduzir, execute uma requisição por vez. Use uma empresa de homologação A e outra B com acesso autorizado, perfil OWNER ou ADMIN, categorias ativas por direção, contraparte correspondente e conta financeira ativa. Use a mesma sessão de usuário e evite operações paralelas no caixa. Guarde os IDs retornados em variáveis locais.
+
+- **L** envia Authorization Bearer da sessão e x-company-id de A. **B** troca apenas a empresa para B. GET não envia corpo.
+- **E** inclui L, Content-Type application/json e Idempotency-Key inédita por operação. **E2** e **E18** repetem integralmente os headers e o corpo dos passos indicados. Em caso de timeout, reenvie a mesma chave.
+- **P** representa /api/financial/payables e **R** representa /api/financial/receivables. Substitua os nomes entre chaves pelos IDs salvos. Use os dois JSONs de criação acima como corpos **CP** e **CR**.
+- **Baixa(v)** envia `{"amount":"v","financialAccountId":"{{conta}}","paymentMethod":"PIX"}`, substituindo v pelo texto indicado. **Motivo** envia `{"reason":"Correção de homologação"}`. Verifique o código e todos os campos indicados em cada linha.
+
+| Passo e objetivo | Método e caminho | Headers | Corpo | HTTP e critério de aprovação |
+| --- | --- | --- | --- | --- |
+| 1. Referência de caixa | GET /api/cash/sessions | L | — | 200. Guarde sessions e pagination, IDs, valores, status, responsáveis, datas e observações. |
+| 2. Criar despesa | POST P/installments | E | CP | 201. Salve installmentGroup.id como G e IDs das três parcelas como P1 a P3. OPEN, total 1000.00, líquido 0.00. |
+| 3. Conferir cronograma | GET P/installments/{G} | L | — | 200. Parcelas 1 a 3 de 333.33, 333.33 e 333.34 em 31/01, 28/02 e 31/03 de 2027. Mesmo grupo e categoria. |
+| 4. Repetir criação | POST P/installments | E2 | CP | 201. Mesmo G e mesmos três IDs, sem duplicidade. |
+| 5. Listar despesas | GET P/installments?status=OPEN&page=1&limit=20 | L | — | 200. Confira installmentGroups e pagination. Percorra as páginas até localizar G uma única vez. |
+| 6. Baixa parcial | POST P/{P1}/settlements | E | Baixa(100.00) | 201. payable PARTIALLY_SETTLED com 233.33 restantes. Guarde transaction.id. |
+| 7. Resumo parcial | GET P/installments/{G} | L | — | 200. settledAmount 100.00, remainingAmount 900.00, partiallySettledCount 1. |
+| 8. Completar P1 | POST P/{P1}/settlements | E | Baixa(233.33) | 201. payable SETTLED, saldo zero. Salve transaction.id como T. |
+| 9. Estornar complemento | POST P/{P1}/transactions/{T}/reverse | E | Motivo | 201. transaction REVERSAL com reversalOfId T e valor 233.33. |
+| 10. Conferir reabertura | GET P/installments/{G} | L | — | 200. P1 parcial, P2 e P3 abertas, líquido 100.00 e pendente 900.00. |
+| 11. Proteger histórico | PATCH P/installments/{G}/cancel | E | Motivo | 409. error de conflito, sem cancelamento. |
+| 12. Criar receita | POST R/installments | E | CR | 201. Salve grupo H e parcelas R1, R2 e R3. OPEN, total 500.00. |
+| 13. Conferir receita | GET R/installments/{H} | L | — | 200. 166.66, 166.66 e 166.68 nas mesmas datas do passo 3, cliente correto. |
+| 14. Liquidar receita | POST R/{Ri}/settlements | E por chamada | Baixa(166.66), Baixa(166.66), Baixa(166.68) | Três respostas 201 para R1, R2 e R3 respectivamente. Cada receivable SETTLED. Salve a última transaction.id como U. |
+| 15. Conferir quitação | GET R/installments/{H} | L | — | 200. SETTLED, settledCount 3, líquido 500.00 e pendente 0.00. |
+| 16a. Estornar R3 | POST R/{R3}/transactions/{U}/reverse | E | Motivo | 201. REVERSAL de 166.68, R3 OPEN. |
+| 16b. Conferir H | GET R/installments/{H} | L | — | 200. PARTIALLY_SETTLED, líquido 333.32, pendente 166.68. |
+| 17. Grupo sem histórico | POST P/installments | E | CP com description igual a Teste de cancelamento, totalAmount `"200.00"` e installmentCount 2 | 201. Novo grupo C, diferente de G, duas parcelas abertas. Salve a primeira como C1. |
+| 18. Cancelar C | PATCH P/installments/{C}/cancel | E | Motivo | 200. CANCELLED, cancelledAmount 200.00, cancelledCount 2, líquido, atraso e pendente zero. Confira motivo, responsável e data em cada parcela. |
+| 19. Repetir cancelamento | PATCH P/installments/{C}/cancel | E18 | Motivo | 200. Mesmo C, mesmas datas e valores de cancelamento. |
+| 20. Bloquear baixa | POST P/{C1}/settlements | E | Baixa(1.00) | 409. error de conflito. |
+| 21. Isolar empresas | GET P/installments/{G} e GET P/{P1} | B | — | 404 em cada consulta, sem exposição do recurso de A. |
+| 22a. Reconciliar grupos | GET P/installments/{G}, GET R/installments/{H} e GET P/installments/{C} | L | — | 200 por grupo. Confira saldos dos passos 10, 16b e 18 e os oito IDs de parcelas. |
+| 22b. Reconciliar históricos | GET P/{id}/transactions ou GET R/{id}/transactions para P1, R1 a R3 e as duas parcelas de C | L | — | 200 por parcela. P1 com duas baixas e um estorno, R1 e R2 com uma baixa cada, R3 com baixa e estorno, históricos de C vazios. |
+| 23. Comparar caixa | GET /api/cash/sessions | L | — | 200. Compare os mesmos campos e páginas do passo 1. Investigue qualquer diferença antes de aprovar. |
