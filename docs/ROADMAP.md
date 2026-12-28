@@ -343,7 +343,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — Etapas 0 a 7 concluídas, 8 de 13 no total e 5 restantes. Os 61,5% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — Etapas 0 a 8 concluídas, 9 de 13 no total e 4 restantes. Os 69,2% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
 **[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração com compras permanece pendente.
 
@@ -366,8 +366,8 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 6. [x] **Etapa 5 — Liquidações financeiras.** Pagamentos e recebimentos parciais e integrais, reenvio, bloqueios e independência do caixa homologados.
 7. [x] **Etapa 6 — Estornos financeiros.** Homologados estornos integrais, preservação do histórico, recálculo de saldos, reenvios, bloqueios e preservação da sessão de caixa consultada.
 8. [x] **[Etapa 7 — Parcelamentos financeiros](FINANCIAL.md#etapa-7).** Encerrada com oito rotas novas, 36 endpoints financeiros, 285 testes individuais e [23 cenários manuais aprovados](FINANCIAL.md#homologação-manual-da-etapa-7).
-9. [ ] **Etapa 8 — Resumo financeiro e fluxo de caixa.** Próxima etapa, ainda não iniciada. Aguarda autorização. Exibir previsto e realizado separadamente, sem duplicar origens.
-10. [ ] **Etapa 9 — Integração financeira com compras.** Definir evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente.
+9. [x] **[Etapa 8 — Resumo financeiro e fluxo de caixa](FINANCIAL.md#etapa-8).** Encerrada com seis consultas novas, 42 endpoints financeiros, 308 testes individuais e [22 cenários homologados](FINANCIAL.md#homologação-da-etapa-8-no-insomnia).
+10. [ ] **Etapa 9 — Integração financeira com compras.** Próxima etapa, ainda não iniciada. Definir evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente.
 11. [ ] **Etapa 10 — Integração financeira com vendas a prazo.** Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.
 12. [ ] **Etapa 11 — Integração com o caixa físico.** Definir a conciliação de numerário da sessão. Até lá, manter as baixas externas à gaveta, sem suprimentos ou sangrias automáticos.
 13. [ ] **Etapa 12 — Validação final e documentação.** Pendente.

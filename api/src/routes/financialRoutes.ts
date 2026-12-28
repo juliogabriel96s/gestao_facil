@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { report } from "../controllers/financialReportController";
 import { handleGroup } from "../controllers/installmentController";
 import { handle, handleEntry } from "../controllers/financialController";
 import { authMiddleware } from "../middlewares/authMiddleware";
@@ -6,6 +7,12 @@ import { companyMiddleware } from "../middlewares/companyMiddleware";
 
 const routes = Router();
 routes.use(authMiddleware, companyMiddleware);
+routes.get("/summary", report("summary"));
+routes.get("/cash-flow/realized", report("realized"));
+routes.get("/cash-flow/projected", report("projected"));
+routes.get("/upcoming-due", report("upcoming"));
+routes.get("/reports/categories", report("categories"));
+routes.get("/reports/accounts", report("accounts"));
 
 for (const [path, resource] of [["/categories", "category"], ["/accounts", "account"]] as const) {
   routes.post(path, handle(resource, "create"));

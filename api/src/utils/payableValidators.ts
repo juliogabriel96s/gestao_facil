@@ -35,7 +35,7 @@ function invalid(message: string): ValidationResult<never> {
   return { valid: false, errors: [message] };
 }
 
-function civilDate(value: unknown) {
+export function civilDate(value: unknown) {
   if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d$/.test(value) || value.startsWith("0000")) return;
   const day = new Date(value + "T00:00:00.000Z");
   if (Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value) return day;

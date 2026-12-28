@@ -947,7 +947,7 @@ Não há juros, encargos, edição de grupo, reativação, reparcelamento, cance
 
 ### Verificação automatizada da Etapa 7
 
-**Etapa 7 oficialmente encerrada.** O progresso oficial é de 8 de 13 etapas concluídas (61,5% por quantidade). A Etapa 8 ainda não foi iniciada. Os resultados abaixo são da implementação. No encerramento documental passaram novamente o build, a validação Prisma e a tipagem estrita dos testes. A suíte integrada completa não foi reexecutada.
+**Etapa 7 oficialmente encerrada.** Naquele encerramento, o progresso era de 8 de 13 etapas concluídas (61,5% por quantidade). A implementação posterior está documentada na [Etapa 8](#etapa-8). Os resultados abaixo são da implementação. No encerramento documental passaram novamente o build, a validação Prisma e a tipagem estrita dos testes. A suíte integrada completa não foi reexecutada.
 
 A lista processa em lote as parcelas da página, sem consultas N+1 por grupo. O máximo de 100 grupos de 120 parcelas pode envolver 12.000 títulos. A validação de desempenho em escala de produção está pendente na [Etapa 12](ROADMAP.md#próximas-tarefas--financeiro).
 
@@ -1021,3 +1021,345 @@ Para reproduzir, execute uma requisição por vez. Use uma empresa de homologaç
 | 22a. Reconciliar grupos | GET P/installments/{G}, GET R/installments/{H} e GET P/installments/{C} | L | — | 200 por grupo. Confira saldos dos passos 10, 16b e 18 e os oito IDs de parcelas. |
 | 22b. Reconciliar históricos | GET P/{id}/transactions ou GET R/{id}/transactions para P1, R1 a R3 e as duas parcelas de C | L | — | 200 por parcela. P1 com duas baixas e um estorno, R1 e R2 com uma baixa cada, R3 com baixa e estorno, históricos de C vazios. |
 | 23. Comparar caixa | GET /api/cash/sessions | L | — | 200. Compare os mesmos campos e páginas do passo 1. Investigue qualquer diferença antes de aprovar. |
+
+## Etapa 8
+
+**Etapa 8 oficialmente encerrada.** As etapas 0 a 8 somam 9 de 13 concluídas (69,2% por quantidade). As seis consultas elevam o total para 42 endpoints financeiros.
+
+### Contratos de leitura
+
+Use GET sem corpo, com Authorization Bearer da sessão e x-company-id da empresa ativa. OWNER, ADMIN e MANAGER precisam de vínculo ativo. Não é preciso enviar Idempotency-Key. Nenhuma consulta grava FinancialRequest. Os campos da tabela são parâmetros de query opcionais. Todas as rotas aceitam também **categoryId** e **origin** (MANUAL, PURCHASE ou SALE). Uma categoria restringe a direção aos títulos vinculados a ela.
+
+| Caminho sob /api/financial | Outros filtros | Campos adicionais na resposta |
+| --- | --- | --- |
+| /summary | startDate, endDate | currentPosition por PAYABLE e RECEIVABLE, realized |
+| /cash-flow/realized | startDate, endDate, groupBy, financialAccountId, paymentMethod | groupBy, totals e series de movimentos |
+| /cash-flow/projected | startDate, endDate, groupBy | groupBy, totals, series e priorOverdue de pendências |
+| /upcoming-due | days, type, page, limit | totals de pendências, rows de títulos, pagination |
+| /reports/categories | startDate, endDate, type, page, limit | totals por PAYABLE e RECEIVABLE, rows de categorias, pagination |
+| /reports/accounts | startDate, endDate, financialAccountId, accountType, paymentMethod, page, limit | totals de movimentos, rows de contas, pagination |
+
+- IDs seguem o formato CUID ou UUID dos cadastros. Conta e categoria podem estar inativas. type admite PAYABLE ou RECEIVABLE. accountType admite BANK, DIGITAL_WALLET, EXTERNAL_CASH ou OTHER. paymentMethod admite CASH, PIX, CREDIT_CARD, DEBIT_CARD, TRANSFER ou OTHER.
+- startDate e endDate formam um par YYYY-MM-DD com até 366 dias inclusivos. O padrão vai do primeiro dia do mês até hoje. A projeção vai de hoje a hoje + 30 dias. days varia de 0 a 90, com padrão 30 e ambas as pontas incluídas. groupBy admite DAY (padrão) ou MONTH.
+- Todas as respostas 200 trazem period com startDate e endDate efetivos, referenceDate civil, generatedAt em ISO UTC e timeZone igual a America/Fortaleza. Uma única leitura do relógio fornece a referência. Emissão e vencimento são DATE. Cada transactionDate entra de meia-noite local inicial inclusive até a meia-noite local posterior ao fim exclusive.
+- Valores monetários são strings decimais com duas casas. Contadores são inteiros. Sem dados, indicadores valem zero, rows fica vazio e as séries continuam preenchidas. pagination contém page (1), limit (20, máximo 100), total e totalPages (zero sem registros). Totais incluem todas as páginas. Páginas posteriores ao fim mantêm totais.
+- Erros trazem error em português e podem incluir details na validação. HTTP 400 para header de empresa ausente, período ou filtro inválido, desconhecido, incompatível ou repetido. 401 para autenticação ausente ou inválida, 403 para perfil bloqueado, 404 para empresa ou cadastro inacessível ou inexistente, 409 para inconsistência detectada e 500 genérico para falha interna. companyId é proibido como parâmetro ou no corpo.
+
+### Interpretação dos campos
+
+**Posição atual.** Cada direção de currentPosition contém entryCount e originalAmount dos não cancelados, settledAmount líquido atual, pendingAmount, overdueAmount, dueTodayAmount, futureAmount, openCount, partiallySettledCount, settledCount, overdueCount, dueTodayCount, cancelledCount e cancelledAmount original. Somente categoryId e origin filtram este bloco. Apenas OPEN e PARTIALLY_SETTLED com diferença positiva entre originalAmount e settledAmount geram pendência. Vencido exige dueDate anterior a hoje. Cada parcela vale um título. O grupo nunca entra na soma.
+
+**Movimentos.** O período do resumo afeta apenas realized. O mesmo contrato vale para totals, cada período do fluxo realizado e cada conta. settlementCount e reversalCount somam transactionCount. Para RECEIVABLE, SETTLEMENT gera grossReceipts e REVERSAL gera receiptReversals. Para PAYABLE, geram grossPayments e paymentReversals, respectivamente.
+
+```text
+netReceipts = grossReceipts - receiptReversals
+netPayments = grossPayments - paymentReversals
+inflows = grossReceipts + paymentReversals
+outflows = grossPayments + receiptReversals
+netResult = inflows - outflows = netReceipts - netPayments
+```
+
+Cada estorno integral entra na sua própria data. O original permanece no dia da liquidação mesmo se o título foi reaberto ou cancelado. Líquidos podem ser negativos. Esses indicadores medem movimentação financeira registrada. Não há cálculo de lucro, saldo bancário, caixa físico ou integração automática com vendas e compras.
+
+**Pendências.** receivable e payable somam saldos atuais por vencimento, netResult é receivable menos payable e entryCount conta títulos. priorOverdue considera vencimentos anteriores tanto ao início quanto a hoje, fora dos totais e da série. Consultar o passado mostra o que continua pendente hoje. Não há reconstrução histórica nem atribuição de conta ou meio de pagamento futuro.
+
+**Séries.** Cada item de series acrescenta period (YYYY-MM-DD ou YYYY-MM) e cumulativeNetResult aos indicadores correspondentes. O acumulado começa em zero antes do primeiro item. Dias e meses sem eventos conservam o acumulado. Meses parciais respeitam as datas solicitadas.
+
+**Títulos próximos.** Cada item de rows traz id, type, origin, description, category, customer, supplier, dueDate, originalAmount, settledAmount, pendingAmount, status, installmentGroupId, installmentNumber e daysUntilDue. Os cadastros relacionados trazem id e name. Contatos e grupo podem ser nulos. Ordenação crescente por dueDate e id.
+
+**Catálogos.** Cada item de rows traz id, name, type e active atuais. Contas com movimentos vêm por nome e ID. Categorias com emissão ou movimento vêm por tipo, nome e ID. A categoria atual classifica todo o histórico vinculado. Não há versões anteriores do nome ou da classificação. Cada categoria e cada direção em totals incluem dois blocos.
+
+- issued seleciona por issueDate. issuedCount inclui cancelados. cancelledCount e cancelledAmount os destacam. originalAmount exclui cancelados. settledAmount e pendingAmount refletem a situação atual dos selecionados.
+- realized seleciona por transactionDate. grossAmount menos reversedAmount resulta em netAmount na direção da categoria. settlementCount e reversalCount contam os eventos.
+
+### Homologação da Etapa 8 no Insomnia
+
+**22 de 22 cenários aprovados (100%), zero reprovações.** O responsável pelo projeto validou os cenários 1 a 17 pelos JSONs do Insomnia, sem confirmação explícita de todos os códigos HTTP. A evidência de perfis do item 20.3 veio da suíte automatizada.
+
+| Nº | Cenário | Resultado | Evidência |
+|---|---|---|---|
+| 01 | Estado inicial do caixa físico | APROVADO | Sessão fechada usada como referência |
+| 02 | Consulta de contas a pagar | APROVADO | Títulos e saldos a pagar |
+| 03 | Consulta de contas a receber | APROVADO | Títulos e saldos a receber |
+| 04 | Histórico de pagamentos | APROVADO | Liquidações e estornos |
+| 05 | Histórico de recebimentos | APROVADO | Liquidações e estornos |
+| 06 | Resumo financeiro padrão | APROVADO | Posição atual e realizado |
+| 07 | Resumo financeiro por período | APROVADO | Totais conciliados com os históricos |
+| 08 | Fluxo realizado diário | APROVADO | Acumulado de R$ 193,32 |
+| 09 | Fluxo realizado mensal | APROVADO | Mesmo resultado de dezembro |
+| 10 | Fluxo projetado padrão | APROVADO | Pendências por vencimento |
+| 11 | Fluxo projetado mensal | APROVADO | Seis títulos de janeiro a março |
+| 12 | Vencimentos do dia | APROVADO | Consulta com days=0 |
+| 13 | Próximos vencimentos e paginação | APROVADO | Primeira página e totais gerais. Segunda página sem consulta manual |
+| 14 | Relatório por categorias | APROVADO | PAYABLE e RECEIVABLE separados, emissão e realização nos respectivos períodos |
+| 15 | Relatório por contas financeiras | APROVADO | Agrupamento por conta e exclusão de movimentos fora do período |
+| 16 | Filtros por conta e método de pagamento | APROVADO | PIX, CASH sem registros e conta sem movimentos |
+| 17 | Filtros por categoria e origem | APROVADO | Categoria, MANUAL e PURCHASE vazio, com integração de compras ainda pendente |
+| 18 | Rejeição de filtros incompatíveis | APROVADO | HTTP 400 |
+| 19 | Rejeição de período inválido | APROVADO | HTTP 400 |
+| 20 | Autenticação e permissões | APROVADO | 20.1 HTTP 401, 20.2 HTTP 400 e 20.3 automatizado |
+| 21 | Isolamento multiempresa | APROVADO | 21.1 HTTP 200 e 21.2 HTTP 404 |
+| 22 | Regressão do caixa físico | APROVADO | HTTP 200, mesma sessão do cenário 1 |
+
+#### Posição atual homologada
+
+| Indicador | A pagar | A receber |
+|---|---:|---:|
+| Títulos não cancelados | 4 | 4 |
+| Valor original | R$ 1.100,00 | R$ 600,00 |
+| Liquidado líquido | R$ 140,00 | R$ 333,32 |
+| Pendente | R$ 960,00 | R$ 266,68 |
+| Vencido | R$ 0,00 | R$ 0,00 |
+| Abertos | 2 | 2 |
+| Parcialmente liquidados | 2 | 0 |
+| Totalmente liquidados | 0 | 2 |
+| Cancelados | 3 | 1 |
+| Original cancelado | R$ 660,25 | R$ 360,25 |
+
+A base manual não continha títulos efetivamente vencidos. A suíte automatizada cobriu esse caso.
+
+#### Realizado de 01/12/2026 a 28/12/2026
+
+As 10 liquidações e os 6 estornos somaram 16 transações. A conferência em reais reproduziu os históricos individuais.
+
+| Indicador | Cálculo | Total |
+|---|---|---:|
+| Recebimentos líquidos | 600,00 brutos − 266,68 estornados | R$ 333,32 |
+| Pagamentos líquidos | 473,33 brutos − 333,33 estornados | R$ 140,00 |
+| Entradas | 600,00 + 333,33 | R$ 933,33 |
+| Saídas | 473,33 + 266,68 | R$ 740,01 |
+| Resultado líquido | 933,33 − 740,01 = 333,32 − 140,00 | R$ 193,32 |
+
+| Dia de dezembro | Entradas | Saídas | Resultado |
+|---|---:|---:|---:|
+| 25 | R$ 0,00 | R$ 0,00 | R$ 0,00 |
+| 26 | R$ 200,00 | R$ 240,00 | −R$ 40,00 |
+| 27 | R$ 733,33 | R$ 500,01 | R$ 233,32 |
+| 28 | R$ 0,00 | R$ 0,00 | R$ 0,00 |
+
+O acumulado diário de R$ 193,32 coincide com o resultado mensal.
+
+#### Projeção de 01/01/2027 a 31/03/2027
+
+| Mês | A receber | A pagar | Resultado |
+|---|---:|---:|---:|
+| Janeiro | R$ 100,00 | R$ 293,33 | −R$ 193,33 |
+| Fevereiro | R$ 0,00 | R$ 333,33 | −R$ 333,33 |
+| Março | R$ 166,68 | R$ 333,34 | −R$ 166,66 |
+| Total de seis títulos | R$ 266,68 | R$ 960,00 | −R$ 693,32 |
+
+Em `GET /api/financial/upcoming-due?days=90&page=1&limit=2`, a primeira página trouxe dois dos quatro títulos em duas páginas. Os totais dos quatro foram R$ 100,00 a receber, R$ 626,66 a pagar e −R$ 526,66 líquidos. O intervalo de 90 dias difere do trimestre completo. Realizado e projeção medem fluxos distintos, sem representar saldo bancário ou numerário do caixa.
+
+#### Acesso e isolamento
+
+- 20.1. Sem Authorization, HTTP 401 com `{"error":"Token de autenticação ausente ou em formato inválido."}`.
+- 20.2. Sem x-company-id em sessão autenticada, HTTP 400 com `{"error":"O cabeçalho x-company-id é obrigatório para identificar a empresa."}`.
+- 20.3. A automação verificou acesso de OWNER, ADMIN e MANAGER e bloqueio de CASHIER e EMPLOYEE nas seis consultas. Não houve repetição manual dessa matriz.
+- 21.1. O Mercadinho São José Atualizado (A) tinha títulos e movimentos. O resumo da Empresa B - Homologação Financeira (B), sem registros, retornou HTTP 200 com os 40 indicadores zerados e nenhum dado de A.
+- 21.2. Uma categoria de A no contexto de B retornou HTTP 404 com `{"error":"Cadastro não encontrado ou sem acesso."}`. A conclusão de isolamento se limita aos cenários verificados.
+
+#### Caixa físico antes e depois
+
+A comparação dos cenários 1 e 22 em `GET /api/cash/sessions` mostrou a mesma sessão. A consulta final retornou HTTP 200.
+
+| Campo | Antes | Depois |
+|---|---:|---:|
+| Caixa | Caixa 01 | Caixa 01 |
+| Estado | CLOSED | CLOSED |
+| Abertura | R$ 100,00 | R$ 100,00 |
+| Fechamento esperado | R$ 181,80 | R$ 181,80 |
+| Fechamento informado | R$ 180,00 | R$ 180,00 |
+| Diferença | −R$ 1,80 | −R$ 1,80 |
+| Sessões | 1 | 1 |
+
+Identificadores, responsáveis, datas, horários, observações, cadastro do caixa e paginação também coincidiram. A diferença preexistente de −R$ 1,80 permaneceu sem correção retroativa. A comparação abrangeu a resposta consultada, sem auditoria integral do banco.
+
+### Consistência, desempenho e limites
+
+As consultas usam SQL parametrizado e RepeatableRead somente leitura. O resumo compara o liquidado de cada título selecionado ao líquido de seu histórico integral dentro do mesmo snapshot. Essa conferência independe do período e responde 409 em caso de divergência, sem reparo automático. Os demais relatórios trabalham com as fontes indicadas em seus contratos e não executam uma auditoria integral. Os totais por categoria e conta usam GROUPING SETS. As janelas de ordenação paginam cadastros depois de consolidar. Veja a [arquitetura](ARCHITECTURE.md#relatórios-financeiros-da-etapa-8).
+
+No PostgreSQL 18 descartável, EXPLAIN ANALYZE com BUFFERS mostrou HashAggregate nas movimentações, GroupAggregate na projeção e WindowAgg nos catálogos. Houve varreduras sequenciais de tabelas financeiras pequenas. A conferência do histórico usou os índices FinancialEntry_companyId_id_key e FinancialTransaction_original_key. A página de vencimentos usou índices compostos de cliente e fornecedor. Os planos representam uma amostra funcional pequena, com dados de teste, sem garantia de latência em produção.
+
+O [planejamento](ROADMAP.md#próximas-tarefas--financeiro) mantém pendentes as integrações com compras (Etapa 9, próxima e ainda não iniciada), vendas a prazo (10) e caixa físico (11).
+
+Na Etapa 12, medir o custo da conferência de grandes históricos do resumo, volumes elevados de títulos, transações e parcelamentos, agregações por empresa, ordenação dos catálogos, páginas profundas e períodos de 366 dias. Avaliar memória, planos e latência sob concorrência com cardinalidade realista antes de propor índices. O snapshot vale por requisição. Uma liquidação entre duas páginas pode mudar a composição da segunda.
+
+### Validação automatizada da Etapa 8
+
+O encerramento documental repetiu o build, a validação Prisma e a tipagem estrita dos testes. A suíte completa não foi repetida. Os resultados a seguir são da implementação. Nos cinco arquivos de teste da [rodada integrada](#verificação-automatizada-da-etapa-5), as quatro flags estavam habilitadas. A regressão levou 227,734 s. Foram 285 casos anteriores e 23 novos em [financialReportCases.ts](../api/tests/financialReportCases.ts), num total de 308 individuais aprovados. O Node registrou 311 resultados com três agrupadores. Nenhuma falha, cancelamento ou teste ignorado.
+
+Passaram o build, a verificação estrita dos testes e a validação Prisma. O diff de estrutura do banco temporário principal ficou vazio. Os três bancos descartáveis apresentaram nove migrations, 13 CHECKs financeiros, índice de categoria normalizada, gatilho de imutabilidade ativo, CashSession_one_open e CashMovement_positive. Os testes exercitaram autenticação, isolamento, filtros, valores negativos, centavos, reversões entre períodos, concorrência e preservação dos dados. A amostra concorrente verifica a coerência das respostas observadas sem forçar a ordem de execução interna.
+
+### Respostas HTTP da Etapa 8
+
+Amostras completas do cenário fictício na regressão integrada, com quatro liquidações e dois estornos integrais. Os recebimentos foram de 500,00 e 100,00, com estorno de 100,00. Os pagamentos foram de 350,00 e 50,00, com estorno de 50,00. Estes valores não representam dados de desenvolvimento.
+
+`GET /api/financial/summary?startDate=2026-12-28&endDate=2026-12-29` — HTTP 200
+
+```json
+{
+  "period": {
+    "startDate": "2026-12-28",
+    "endDate": "2026-12-29"
+  },
+  "referenceDate": "2026-12-28",
+  "generatedAt": "2026-12-28T17:18:29.382Z",
+  "timeZone": "America/Fortaleza",
+  "currentPosition": {
+    "PAYABLE": {
+      "entryCount": 1,
+      "originalAmount": "800.00",
+      "settledAmount": "350.00",
+      "pendingAmount": "450.00",
+      "overdueAmount": "0.00",
+      "dueTodayAmount": "0.00",
+      "futureAmount": "450.00",
+      "openCount": 0,
+      "partiallySettledCount": 1,
+      "settledCount": 0,
+      "overdueCount": 0,
+      "dueTodayCount": 0,
+      "cancelledCount": 0,
+      "cancelledAmount": "0.00"
+    },
+    "RECEIVABLE": {
+      "entryCount": 1,
+      "originalAmount": "1000.00",
+      "settledAmount": "500.00",
+      "pendingAmount": "500.00",
+      "overdueAmount": "0.00",
+      "dueTodayAmount": "500.00",
+      "futureAmount": "0.00",
+      "openCount": 0,
+      "partiallySettledCount": 1,
+      "settledCount": 0,
+      "overdueCount": 0,
+      "dueTodayCount": 1,
+      "cancelledCount": 0,
+      "cancelledAmount": "0.00"
+    }
+  },
+  "realized": {
+    "grossReceipts": "600.00",
+    "receiptReversals": "100.00",
+    "netReceipts": "500.00",
+    "grossPayments": "400.00",
+    "paymentReversals": "50.00",
+    "netPayments": "350.00",
+    "inflows": "650.00",
+    "outflows": "500.00",
+    "netResult": "150.00",
+    "settlementCount": 4,
+    "reversalCount": 2,
+    "transactionCount": 6
+  }
+}
+```
+
+`GET /api/financial/cash-flow/realized?startDate=2026-12-28&endDate=2026-12-29` — HTTP 200
+
+```json
+{
+  "period": {
+    "startDate": "2026-12-28",
+    "endDate": "2026-12-29"
+  },
+  "referenceDate": "2026-12-28",
+  "generatedAt": "2026-12-28T17:18:29.173Z",
+  "timeZone": "America/Fortaleza",
+  "groupBy": "DAY",
+  "totals": {
+    "grossReceipts": "600.00",
+    "receiptReversals": "100.00",
+    "netReceipts": "500.00",
+    "grossPayments": "400.00",
+    "paymentReversals": "50.00",
+    "netPayments": "350.00",
+    "inflows": "650.00",
+    "outflows": "500.00",
+    "netResult": "150.00",
+    "settlementCount": 4,
+    "reversalCount": 2,
+    "transactionCount": 6
+  },
+  "series": [
+    {
+      "period": "2026-12-28",
+      "grossReceipts": "600.00",
+      "receiptReversals": "100.00",
+      "netReceipts": "500.00",
+      "grossPayments": "400.00",
+      "paymentReversals": "50.00",
+      "netPayments": "350.00",
+      "inflows": "650.00",
+      "outflows": "500.00",
+      "netResult": "150.00",
+      "settlementCount": 4,
+      "reversalCount": 2,
+      "transactionCount": 6,
+      "cumulativeNetResult": "150.00"
+    },
+    {
+      "period": "2026-12-29",
+      "grossReceipts": "0.00",
+      "receiptReversals": "0.00",
+      "netReceipts": "0.00",
+      "grossPayments": "0.00",
+      "paymentReversals": "0.00",
+      "netPayments": "0.00",
+      "inflows": "0.00",
+      "outflows": "0.00",
+      "netResult": "0.00",
+      "settlementCount": 0,
+      "reversalCount": 0,
+      "transactionCount": 0,
+      "cumulativeNetResult": "150.00"
+    }
+  ]
+}
+```
+
+`GET /api/financial/cash-flow/projected?startDate=2026-12-28&endDate=2026-12-29` — HTTP 200
+
+```json
+{
+  "period": {
+    "startDate": "2026-12-28",
+    "endDate": "2026-12-29"
+  },
+  "referenceDate": "2026-12-28",
+  "generatedAt": "2026-12-28T17:18:29.566Z",
+  "timeZone": "America/Fortaleza",
+  "groupBy": "DAY",
+  "totals": {
+    "receivable": "500.00",
+    "payable": "450.00",
+    "netResult": "50.00",
+    "entryCount": 2
+  },
+  "series": [
+    {
+      "period": "2026-12-28",
+      "receivable": "500.00",
+      "payable": "0.00",
+      "netResult": "500.00",
+      "entryCount": 1,
+      "cumulativeNetResult": "500.00"
+    },
+    {
+      "period": "2026-12-29",
+      "receivable": "0.00",
+      "payable": "450.00",
+      "netResult": "-450.00",
+      "entryCount": 1,
+      "cumulativeNetResult": "50.00"
+    }
+  ],
+  "priorOverdue": {
+    "receivable": "0.00",
+    "payable": "0.00",
+    "netResult": "0.00",
+    "entryCount": 0
+  }
+}
+```
