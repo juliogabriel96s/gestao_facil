@@ -49,7 +49,7 @@ export function validateGroupWrite(type: FinancialEntryType, action: "create" | 
 
 export function validateGroupFilters(type: FinancialEntryType, query: Record<string, unknown>) {
   const { firstDueDateFrom, firstDueDateTo, ...rest } = query;
-  if ("origin" in rest || "dueDateFrom" in rest || "dueDateTo" in rest) {
+  if ("purchaseId" in rest || "origin" in rest || "dueDateFrom" in rest || "dueDateTo" in rest) {
     return { valid: false as const, errors: ["Filtros inválidos."] };
   }
   return validateEntryFilters(type, { ...rest, dueDateFrom: firstDueDateFrom, dueDateTo: firstDueDateTo });

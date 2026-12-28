@@ -1,3 +1,5 @@
+import { validateReceipt } from "../utils/purchaseReceiptValidators";
+import { FinancialError } from "../services/financialService";
 import type { Request, Response } from "express";
 import { CompanyError } from "../services/companyService";
 import {
@@ -258,14 +260,28 @@ export async function receive(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const result = await receivePurchase(context, userId, purchaseId);
+    // Um corpo com mídia incorreta não pode virar um recebimento tradicional.
+    if (req.body === undefined && (req.get("Transfer-Encoding") || Number(req.get("Content-Length")) > 0)) {
+      res.status(400).json({ error: "Envie o corpo em JSON." });
+      return;
+    }
+    const input = validateReceipt(req.body, req.get("Idempotency-Key"));
+    if (!input.valid || Object.keys(req.query).length) {
+      res.status(400).json({ error: "Dados inválidos.", details: input.valid ? ["Consulta inválida."] : input.errors });
+      return;
+    }
+    const result = await receivePurchase(context, userId, purchaseId, input.data);
 
     res.status(200).json({
       message: "Compra recebida e estoque atualizado com sucesso.",
       ...result,
     });
   } catch (error) {
-    handleControllerError(res, error, "Erro ao receber compra:");
+    if (error instanceof FinancialError || error instanceof PurchaseError || error instanceof CompanyError) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    res.status(500).json({ error: "Erro interno do servidor." });
   }
 }
 

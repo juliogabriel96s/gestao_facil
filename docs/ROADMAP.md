@@ -343,9 +343,9 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — Etapas 0 a 8 concluídas, 9 de 13 no total e 4 restantes. Os 69,2% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — Etapas 0 a 9 concluídas, 10 de 13 no total e 3 restantes. Os 76,92% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
-**[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração com compras permanece pendente.
+**[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração opcional está descrita na [Etapa 9](FINANCIAL.md#etapa-9).
 
 **[Etapa 4 — Contas a receber](FINANCIAL.md#etapa-4).** Implementada, testada e homologada. Passaram os 95 casos automatizados anteriores, os 30 novos e os oito testes manuais no Insomnia.
 
@@ -367,8 +367,8 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 7. [x] **Etapa 6 — Estornos financeiros.** Homologados estornos integrais, preservação do histórico, recálculo de saldos, reenvios, bloqueios e preservação da sessão de caixa consultada.
 8. [x] **[Etapa 7 — Parcelamentos financeiros](FINANCIAL.md#etapa-7).** Encerrada com oito rotas novas, 36 endpoints financeiros, 285 testes individuais e [23 cenários manuais aprovados](FINANCIAL.md#homologação-manual-da-etapa-7).
 9. [x] **[Etapa 8 — Resumo financeiro e fluxo de caixa](FINANCIAL.md#etapa-8).** Encerrada com seis consultas novas, 42 endpoints financeiros, 308 testes individuais e [22 cenários homologados](FINANCIAL.md#homologação-da-etapa-8-no-insomnia).
-10. [ ] **Etapa 9 — Integração financeira com compras.** Próxima etapa, ainda não iniciada. Definir evento gerador, condição de pagamento e origem única antes de criar títulos automaticamente.
-11. [ ] **Etapa 10 — Integração financeira com vendas a prazo.** Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.
+10. [x] **[Etapa 9 — Integração financeira com compras](FINANCIAL.md#etapa-9).** Encerrada com recebimento opcional, títulos de origem PURCHASE e consulta por compra. Foram aprovados 341 testes individuais na implementação e [33 cenários de homologação](FINANCIAL.md#homologação-funcional-da-etapa-9).
+11. [ ] **Etapa 10 — Integração financeira com vendas a prazo.** Próxima etapa, ainda não iniciada. Rever contratos, crédito, cancelamento e conciliação. Preservar a igualdade entre pagamentos aprovados e total na finalização. Não criar recebíveis para vendas quitadas nem gerar títulos retroativos sem regra aprovada.
 12. [ ] **Etapa 11 — Integração com o caixa físico.** Definir a conciliação de numerário da sessão. Até lá, manter as baixas externas à gaveta, sem suprimentos ou sangrias automáticos.
 13. [ ] **Etapa 12 — Validação final e documentação.** Pendente.
    - [ ] Testar desempenho e escalabilidade com grandes volumes de parcelamentos e grupos de 120 parcelas. Variar paginação até 100 grupos e filtros combinados. Medir consumo de memória, tempo de resposta e concorrência e examinar as consultas e os planos de execução no PostgreSQL.

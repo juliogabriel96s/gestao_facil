@@ -18,6 +18,7 @@ export type EntryWrite = { requestId: string } & (
   | { action: "cancel"; id: string; data: { reason: string } }
 );
 export interface EntryFilters extends PaginationQuery {
+  purchaseId?: string;
   status?: FinancialEntryStatus;
   origin?: "MANUAL" | "PURCHASE" | "SALE";
   overdue?: boolean;
@@ -41,7 +42,7 @@ export function civilDate(value: unknown) {
   if (Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value) return day;
 }
 
-function text(value: unknown, limit: number) {
+export function text(value: unknown, limit: number) {
   if (typeof value !== "string" || /[\0\uD800-\uDFFF]/u.test(value)) return;
   const normalized = value.trim();
   if (normalized.length && normalized.length <= limit) return normalized;
@@ -176,7 +177,12 @@ export function validateEntryFilters(type: FinancialEntryType, query: Record<str
   if (!pagination.valid) return pagination;
   const data: EntryFilters = pagination.data;
   const party = type === "PAYABLE" ? "supplierId" : "customerId";
-  if (Object.keys(query).some(k => k !== party && !filters.includes(k)) || (data.page - 1) * data.limit > 2147483647) {
+  if (query.purchaseId !== undefined) {
+    if (type !== "PAYABLE" || !validId(query.purchaseId) || (query.origin && query.origin !== "PURCHASE"))
+      return invalid("Filtro de compra inválido.");
+    data.purchaseId = query.purchaseId;
+  }
+  if (Object.keys(query).some(k => k !== party && k !== "purchaseId" && !filters.includes(k)) || (data.page - 1) * data.limit > 2147483647) {
     return invalid("Parâmetros inválidos.");
   }
   if (query.status !== undefined) {

@@ -198,6 +198,12 @@ interface LockedPurchaseRow {
   invoiceSeries: string | null;
 }
 
+export interface ReceiptRow extends LockedPurchaseRow {
+  companyId: string;
+  supplierId: string;
+  total: Prisma.Decimal;
+}
+
 export type ReceivePurchaseTxResult =
   | { status: "NOT_FOUND" }
   | { status: "ALREADY_RECEIVED" }
@@ -427,10 +433,16 @@ export async function receivePurchaseTransaction(
   id: string,
   receivedByUserId: string
 ): Promise<ReceivePurchaseTxResult> {
-  return prisma.$transaction(async (tx) => {
-    // Row-level lock prevents concurrent double-receiving and duplicate stock entries.
-    const rows = await tx.$queryRaw<LockedPurchaseRow[]>`
-      SELECT id, status, "invoiceNumber", "invoiceSeries"
+  return prisma.$transaction(tx => receiveLocked(tx, companyId, id, receivedByUserId));
+}
+
+export async function receiveLocked(
+  tx: Prisma.TransactionClient, companyId: string, id: string, receivedByUserId: string,
+  prepare?: (purchase: ReceiptRow) => Promise<() => Promise<void>>,
+): Promise<ReceivePurchaseTxResult> {
+    // A compra serializa tentativas tradicionais e integradas.
+    const rows = await tx.$queryRaw<ReceiptRow[]>`
+      SELECT id, status, "invoiceNumber", "invoiceSeries", "companyId", "supplierId", total
       FROM "Purchase"
       WHERE id = ${id}
         AND "companyId" = ${companyId}
@@ -499,7 +511,8 @@ export async function receivePurchaseTransaction(
       }
     }
 
-    // Após a primeira escrita, qualquer falha deve lançar exceção para reverter tudo.
+    const generate = await prepare?.(lockedPurchase);
+    // Após a primeira escrita de estoque, qualquer falha deve lançar exceção para reverter tudo.
     for (const item of items) {
       const updated = await tx.product.updateMany({
         where: {
@@ -531,6 +544,7 @@ export async function receivePurchaseTransaction(
       });
     }
 
+    await generate?.();
     const purchase = await tx.purchase.update({
       where: { id, companyId, status: PurchaseStatus.PENDING },
       data: {
@@ -546,5 +560,4 @@ export async function receivePurchaseTransaction(
       purchase,
       stockMovementsCount: items.length,
     };
-  });
 }

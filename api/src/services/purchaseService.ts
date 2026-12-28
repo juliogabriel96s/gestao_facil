@@ -1,3 +1,10 @@
+import { createHash, randomUUID } from "node:crypto";
+import { findReservation } from "../models/financialModel";
+import { reserveEntry } from "../models/payableModel";
+import { insert as insertInstallments } from "../models/installmentModel";
+import { schedule } from "../utils/installmentValidators";
+import type { ReceiptFinancial } from "../utils/purchaseReceiptValidators";
+import { authorizeEntry, validateLinks } from "./payableService";
 import { Prisma, PurchaseStatus, UserRole } from "../generated/prisma/client";
 import { findProductByIdInCompany } from "../models/productModel";
 import {
@@ -7,6 +14,9 @@ import {
   findPurchaseByIdInCompany,
   findPurchasesByCompany,
   receivePurchaseTransaction,
+  receiveLocked,
+  type ReceiptRow,
+  type ReceivePurchaseTxResult,
   updateDraftPurchaseInCompany,
   type CreatePurchaseItemData,
   type PurchaseItemRecord,
@@ -16,6 +26,7 @@ import {
 import { findSupplierByIdInCompany } from "../models/supplierModel";
 import {
   assertCompanyRole,
+  authorizeCompanyAccess,
   type AuthorizedCompanyContext,
 } from "./companyService";
 import type {
@@ -400,16 +411,65 @@ export async function confirmPurchase(
 export async function receivePurchase(
   context: AuthorizedCompanyContext,
   userId: string,
-  purchaseId: string
+  purchaseId: string,
+  financial: ReceiptFinancial | null = null
 ): Promise<ReceivePurchaseResult> {
   assertCompanyRole(context.membership, MANAGE_PURCHASE_ROLES);
+  const companyId = context.company.id;
+  if (!financial) return receiptResult(await receivePurchaseTransaction(companyId, purchaseId, userId));
 
-  const result = await receivePurchaseTransaction(
-    context.company.id,
-    purchaseId,
-    userId
-  );
+  authorizeEntry(context, true);
+  const operation = "purchase.receive.financial";
+  const { requestId, ...config } = financial;
+  const requestFingerprint = createHash("sha256")
+    .update(JSON.stringify({ operation, companyId, purchaseId, config })).digest("hex");
+  const reservation = { companyId, operation, requestId, requestFingerprint, userId, resourceId: purchaseId };
+  const received = await reserveEntry(reservation, async tx => {
+    const result = await receiveLocked(tx, companyId, purchaseId, userId,
+      purchase => preparePayables(tx, purchase, userId, config));
+    // A reserva já foi escrita. Qualquer rejeição precisa abortar a transação.
+    return receiptResult(result);
+  });
+  if (received) return received;
 
+  const fresh = await authorizeCompanyAccess(userId, companyId);
+  assertCompanyRole(fresh.membership, MANAGE_PURCHASE_ROLES);
+  authorizeEntry(fresh, true);
+  const prior = await findReservation(reservation);
+  if (!prior || prior.requestFingerprint !== requestFingerprint || prior.resourceId !== purchaseId)
+    throw new PurchaseError("Chave já utilizada com dados diferentes.", 409);
+  const purchase = await findPurchaseByIdInCompany(companyId, purchaseId);
+  if (!purchase || purchase.status !== PurchaseStatus.RECEIVED)
+    throw new PurchaseError("Histórico de recebimento inconsistente.", 409);
+  return { purchase, stockMovementsCount: purchase.items.length };
+}
+
+async function preparePayables(tx: Prisma.TransactionClient, purchase: ReceiptRow,
+  createdById: string, config: Omit<ReceiptFinancial, "requestId">) {
+  const { id: purchaseId, companyId, supplierId, total } = purchase;
+  if (!total.isFinite() || !total.gt(0) || total.gt("9999999999.99"))
+    throw new PurchaseError("Total da compra inválido para geração financeira.", 400);
+  const { categoryId, notes, issueDate, firstDueDate, installmentCount } = config;
+  const data = { description: "Compra " + purchaseId, supplierId, categoryId, notes,
+    issueDate, dueDate: firstDueDate, originalAmount: total.toFixed(2) };
+  const rows = schedule(data.originalAmount, installmentCount, firstDueDate);
+  if (rows[0].originalAmount === "0.00" || rows[installmentCount - 1].dueDate.getUTCFullYear() > 9999)
+    throw new PurchaseError("Datas ou valor insuficiente para o parcelamento.", 400);
+  await validateLinks(tx, "PAYABLE", companyId, data);
+  if (await tx.financialEntry.findFirst({ where: { companyId, purchaseId }, select: { id: true } }))
+    throw new PurchaseError("Compra já possui títulos financeiros vinculados.", 409);
+
+  return async () => {
+    if (installmentCount === 1) {
+      await tx.financialEntry.create({ data: { ...data, companyId, createdById, purchaseId,
+        type: "PAYABLE", origin: "PURCHASE" } });
+    } else {
+      await insertInstallments(tx, { companyId, id: randomUUID(), type: "PAYABLE" }, createdById, data, rows, purchaseId);
+    }
+  };
+}
+
+function receiptResult(result: ReceivePurchaseTxResult): ReceivePurchaseResult {
   switch (result.status) {
     case "NOT_FOUND":
       throw new PurchaseError("Compra não encontrada ou sem acesso.", 404);

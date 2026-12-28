@@ -1,4 +1,5 @@
 import test from "node:test";
+import { purchaseFinancialCases } from "./purchaseFinancialCases";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -51,6 +52,8 @@ test("Compras e estoque em PostgreSQL temporário", {
     });
     return { status: response.status, data: await response.json() };
   }
+
+  await purchaseFinancialCases(t, base, session.token, user.id);
 
   const product = (name: string, tenant = companyId) => db.product.create({
     data: { companyId: tenant, name, salePrice: 20, stock: 5 },

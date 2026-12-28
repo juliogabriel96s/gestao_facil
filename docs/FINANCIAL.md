@@ -270,7 +270,7 @@ Para checar os testes no PowerShell em api/ com o TypeScript do projeto, execute
 
 ## Etapa 3
 
-**Contas a pagar manuais — implementada e homologada.** Os endpoints abaixo não criam pagamentos, baixas, estornos, parcelas ou movimentos de caixa. Não há geração automática a partir de compras, integração bancária, saldo de conta, painel ou totais consolidados.
+**Contas a pagar manuais — implementada e homologada.** Os endpoints abaixo não criam pagamentos, baixas, estornos, parcelas ou movimentos de caixa. A geração opcional no recebimento pertence à [Etapa 9](#etapa-9).
 
 ### Contrato de contas a pagar
 
@@ -1024,7 +1024,7 @@ Para reproduzir, execute uma requisição por vez. Use uma empresa de homologaç
 
 ## Etapa 8
 
-**Etapa 8 oficialmente encerrada.** As etapas 0 a 8 somam 9 de 13 concluídas (69,2% por quantidade). As seis consultas elevam o total para 42 endpoints financeiros.
+**Etapa 8 oficialmente encerrada.** Naquele encerramento, as etapas 0 a 8 somavam 9 de 13 concluídas (69,2% por quantidade). As seis consultas elevam o total para 42 endpoints financeiros.
 
 ### Contratos de leitura
 
@@ -1094,7 +1094,7 @@ Cada estorno integral entra na sua própria data. O original permanece no dia da
 | 14 | Relatório por categorias | APROVADO | PAYABLE e RECEIVABLE separados, emissão e realização nos respectivos períodos |
 | 15 | Relatório por contas financeiras | APROVADO | Agrupamento por conta e exclusão de movimentos fora do período |
 | 16 | Filtros por conta e método de pagamento | APROVADO | PIX, CASH sem registros e conta sem movimentos |
-| 17 | Filtros por categoria e origem | APROVADO | Categoria, MANUAL e PURCHASE vazio, com integração de compras ainda pendente |
+| 17 | Filtros por categoria e origem | APROVADO | Categoria, MANUAL e PURCHASE vazio, antes da implementação da Etapa 9 |
 | 18 | Rejeição de filtros incompatíveis | APROVADO | HTTP 400 |
 | 19 | Rejeição de período inválido | APROVADO | HTTP 400 |
 | 20 | Autenticação e permissões | APROVADO | 20.1 HTTP 401, 20.2 HTTP 400 e 20.3 automatizado |
@@ -1180,7 +1180,7 @@ As consultas usam SQL parametrizado e RepeatableRead somente leitura. O resumo c
 
 No PostgreSQL 18 descartável, EXPLAIN ANALYZE com BUFFERS mostrou HashAggregate nas movimentações, GroupAggregate na projeção e WindowAgg nos catálogos. Houve varreduras sequenciais de tabelas financeiras pequenas. A conferência do histórico usou os índices FinancialEntry_companyId_id_key e FinancialTransaction_original_key. A página de vencimentos usou índices compostos de cliente e fornecedor. Os planos representam uma amostra funcional pequena, com dados de teste, sem garantia de latência em produção.
 
-O [planejamento](ROADMAP.md#próximas-tarefas--financeiro) mantém pendentes as integrações com compras (Etapa 9, próxima e ainda não iniciada), vendas a prazo (10) e caixa físico (11).
+O [planejamento](ROADMAP.md#próximas-tarefas--financeiro) prevê a [Etapa 9](#etapa-9) para compras. Vendas a prazo (10) e caixa físico (11) continuam pendentes.
 
 Na Etapa 12, medir o custo da conferência de grandes históricos do resumo, volumes elevados de títulos, transações e parcelamentos, agregações por empresa, ordenação dos catálogos, páginas profundas e períodos de 366 dias. Avaliar memória, planos e latência sob concorrência com cardinalidade realista antes de propor índices. O snapshot vale por requisição. Uma liquidação entre duas páginas pode mudar a composição da segunda.
 
@@ -1363,3 +1363,285 @@ Amostras completas do cenário fictício na regressão integrada, com quatro liq
   }
 }
 ```
+
+## Etapa 9
+
+**Etapa 9 oficialmente encerrada.** O módulo financeiro chegou a 10 de 13 etapas concluídas (76,92% por quantidade, sem estimar esforço). O operador decide no recebimento se deve gerar a obrigação. A criação de rascunho e a confirmação não criam títulos. A integração utiliza duas rotas existentes e mantém os 42 endpoints financeiros. Não há migração, geração retroativa, pagamento automático, devolução ou movimentação do caixa físico.
+
+### Contrato de recebimento
+
+`PATCH /api/purchases/:id/receive` exige sessão Bearer e x-company-id, sem query. Use Content-Type application/json quando enviar corpo. OWNER, ADMIN e MANAGER continuam autorizados no fluxo tradicional. A geração requer também escrita financeira, restrita a OWNER e ADMIN. CASHIER e EMPLOYEE não recebem compras.
+
+- Tradicional, sem chave obrigatória. Omita o corpo, envie `{}` ou `{"financial":{"generatePayable":false}}`. O fornecedor inativo continua sujeito ao comportamento comercial anterior. Um segundo recebimento retorna 409.
+- Integrado, com Idempotency-Key de 1 a 128 caracteres em `[a-zA-Z0-9._:-]`. Exige fornecedor ativo da própria compra e categoria ativa PAYABLE da empresa. O corpo abaixo gera três parcelas. Para gerar um único título use installmentCount igual a 1.
+
+```json
+{
+  "financial": {
+    "generatePayable": true,
+    "categoryId": "<id da categoria PAYABLE>",
+    "issueDate": "2026-12-28",
+    "firstDueDate": "2027-01-31",
+    "installmentCount": 3,
+    "notes": "Compra de mercadorias"
+  }
+}
+```
+
+Com geração habilitada, apenas notes é opcional. Aceita null ou texto de 1 a 2.000 caracteres após remoção dos espaços nas extremidades. As datas civis YYYY-MM-DD devem existir, o primeiro vencimento deve ser igual ou posterior à emissão e o último deve caber no ano 9999. A quantidade é um inteiro de 1 a 120. Com geração desabilitada, o objeto financial aceita apenas generatePayable. Campos adicionais são rejeitados, inclusive valores, status, origem, responsáveis e IDs de empresa, fornecedor, compra, títulos ou grupo.
+
+A resposta HTTP 200 mantém o contrato comercial. Exemplo abreviado para compra com um item, omitindo os demais campos do objeto purchase.
+
+```json
+{
+  "message": "Compra recebida e estoque atualizado com sucesso.",
+  "purchase": {"id": "<id da compra>", "status": "RECEIVED", "total": "1000"},
+  "stockMovementsCount": 1
+}
+```
+
+| HTTP | Condição |
+|---|---|
+| 200 | Recebimento ou reenvio integrado equivalente |
+| 400 | Dados, chave obrigatória ou período inválidos, empresa não informada, DRAFT, CANCELLED, compra sem itens, produto inativo, valor insuficiente ou inválido |
+| 401 | Sessão ausente ou inválida |
+| 403 | Perfil sem permissão |
+| 404 | Empresa, compra, produto, fornecedor ou categoria inexistente ou sem acesso |
+| 409 | Compra recebida com nova chave, chave divergente, entradas ou títulos preexistentes, categoria inativa ou incompatível, fornecedor inativo ou histórico da reserva inconsistente |
+| 500 | Falha interna com mensagem genérica e rollback das escritas transacionais |
+
+Exemplo de conflito por chave divergente, HTTP 409.
+
+```json
+{"error":"Chave já utilizada com dados diferentes."}
+```
+
+### Valores, vínculos e reenvio
+
+O total persistido pelo backend inclui itens calculados em Decimal, descontos por item e geral e despesas adicionais. Cada título requer ao menos um centavo. O agendamento da Etapa 7 distribui os centavos inteiros e deixa o resíduo na última parcela. Para R$ 1.000,00 no exemplo acima, vencem R$ 333,33 em 31/01/2027, R$ 333,33 em 28/02/2027 e R$ 333,34 em 31/03/2027. O dia original volta a ser usado após um mês curto.
+
+Cada título nasce PAYABLE, PURCHASE, OPEN, liquidado zero, com descrição “Compra ” seguida do ID, categoria, fornecedor da compra e usuário autenticado. A parcela única é a de número 1 e fica sem grupo. Duas ou mais compartilham um grupo PURCHASE e numeração a partir de 1. O grupo não acrescenta um título. A [transação de recebimento](ARCHITECTURE.md#recebimento-integrado-da-etapa-9) inclui todos os efeitos de estoque e financeiros.
+
+A reserva FinancialRequest usa empresa, operação `purchase.receive.financial` e chave. O fingerprint cobre empresa, operação, compra e configuração habilitada normalizada, inclusive datas, categoria, quantidade e observações. O reenvio autorizado com dados equivalentes consulta novamente a compra e informa a quantidade original de itens movimentados. Cadastros relacionados podem refletir alterações posteriores. Não há cópia congelada da resposta. Falhas revertem a reserva. Use a mesma chave nas tentativas da mesma operação. A chave não protege o recebimento tradicional.
+
+### Consulta e operações posteriores
+
+`GET /api/financial/payables?purchaseId=<id>&origin=PURCHASE&page=1&limit=20` aceita o ID da compra em formato CUID ou UUID. origin é opcional e deve ser PURCHASE se informado com purchaseId. OWNER, ADMIN e MANAGER consultam a lista sem chave. A paginação mantém o limite de 100 por página. A consulta filtra por empresa e compra, retornando 200 e lista vazia para ID bem formado sem títulos visíveis. O filtro não se aplica às rotas de grupos ou recebíveis.
+
+Exemplo parcial de título na lista payables para parcela única.
+
+```json
+{
+  "purchaseId": "<id da compra>",
+  "origin": "PURCHASE",
+  "type": "PAYABLE",
+  "installmentGroupId": null,
+  "installmentNumber": 1,
+  "originalAmount": "1000.00",
+  "settledAmount": "0.00",
+  "remainingAmount": "1000.00",
+  "dueDate": "2027-01-31",
+  "status": "OPEN"
+}
+```
+
+Títulos comerciais e grupos de compra não admitem edição ou cancelamento manual. Os endpoints usuais de liquidação, histórico e estorno preservam compra, estoque e vínculos. A geração aumenta as obrigações pendentes, sem FinancialTransaction. Os seis relatórios da [Etapa 8](#etapa-8) aceitam origin=PURCHASE. A emissão usa issueDate, a projeção e próximos vencimentos usam dueDate e saldo pendente, e a realização usa a data da transação em America/Fortaleza. Pagamento é saída e seu estorno integral é entrada na conta original. A posição do resumo independe do intervalo. O filtro por origem inclui todas as compras visíveis, portanto compare deltas com uma referência inicial.
+
+### Homologação funcional da Etapa 9
+
+**33 de 33 cenários aprovados (100%), sem falha funcional identificada.** O responsável pelo projeto executou a homologação no Insomnia. A automação complementou a verificação dos perfis, da concorrência, do rollback e de condições internas. Os dados abaixo são registros de desenvolvimento fornecidos na homologação. Não representam operações comerciais reais nem uma nova consulta ao banco.
+
+| Cenário | Descrição | Resultado |
+|---|---|---|
+| 01 | Estado inicial do caixa físico | Aprovado |
+| 02 | Estado inicial do estoque | Aprovado |
+| 03 | Compras existentes | Aprovado |
+| 04 | Posição financeira inicial | Aprovado |
+| 05 | Criação de compra tradicional | Aprovado |
+| 06 | Confirmação da compra tradicional | Aprovado |
+| 07 | Recebimento sem integração financeira | Aprovado |
+| 08 | Estoque atualizado sem geração de títulos | Aprovado |
+| 09 | Criação de compra com título único | Aprovado |
+| 10 | Confirmação da compra com título único | Aprovado |
+| 11 | Recebimento integrado com título único | Aprovado |
+| 12 | Consulta do título financeiro gerado | Aprovado |
+| 13 | Atualização do estoque | Aprovado |
+| 14 | Repetição idempotente do recebimento | Aprovado |
+| 15 | Bloqueio de recebimento duplicado | Aprovado |
+| 16 | Criação de compra parcelada | Aprovado |
+| 17 | Confirmação da compra parcelada | Aprovado |
+| 18 | Recebimento integrado com três parcelas | Aprovado |
+| 19 | Consulta das parcelas e do grupo | Aprovado |
+| 20 | Rejeição de categoria financeira incompatível | Aprovado |
+| 21 | Preservação dos dados após rejeição | Aprovado |
+| 22 | Liquidação parcial | Aprovado |
+| 23 | Liquidação complementar | Aprovado |
+| 24 | Estorno da liquidação complementar | Aprovado |
+| 25 | Bloqueio de edição manual | Aprovado |
+| 26 | Bloqueio de cancelamento manual | Aprovado |
+| 27 | Resumo financeiro | Aprovado |
+| 28 | Fluxo projetado e próximos vencimentos | Aprovado |
+| 29 | Fluxo financeiro realizado | Aprovado |
+| 30 | Relatórios por categorias e contas | Aprovado |
+| 31 | Autenticação e permissões | Aprovado |
+| 32 | Isolamento multiempresa | Aprovado |
+| 33 | Integridade final da sessão do caixa físico | Aprovado |
+
+#### Compras e estoque
+
+Cada compra totalizou R$ 1.000,00. T, U e G terminaram em RECEIVED, com duas unidades de arroz e `stockMovementsCount` igual a 1 por recebimento.
+
+- **T** seguiu o fluxo tradicional sem títulos.
+- **U** gerou um PAYABLE de origem PURCHASE com vencimento em 15/01/2027. A repetição com a mesma chave teve sucesso sem duplicação. Uma nova chave retornou 409. Após liquidações de R$ 400,00 e R$ 600,00 e estorno integral da segunda, o título ficou PARTIALLY_SETTLED, com R$ 400,00 líquidos e R$ 600,00 pendentes.
+- **G** gerou um grupo PURCHASE e três títulos PAYABLE em OPEN. A edição e o cancelamento manuais da primeira parcela retornaram 409. Próximos vencimentos confirmou depois os principais campos dessa parcela.
+- **N** permaneceu PENDING, sem títulos ou alteração indevida de estoque observada. A categoria RECEIVABLE produziu HTTP 409 com a mensagem “Selecione uma categoria ativa de contas a pagar.”
+
+| Parcela de G | Valor | Vencimento |
+|---|---:|---|
+| 1 | R$ 333,33 | 31/01/2027 |
+| 2 | R$ 333,33 | 28/02/2027 |
+| 3 | R$ 333,34 | 31/03/2027 |
+| Total | R$ 1.000,00 | |
+
+O arroz passou de 27 para 33 unidades, acréscimo compatível com os três recebimentos. O óleo de soja permaneceu com 7. Os preços cadastrados de custo e venda permaneceram iguais. A conferência manual não auditou individualmente todos os movimentos de estoque.
+
+#### Posição consolidada da empresa A
+
+| Indicador | A pagar | A receber |
+|---|---:|---:|
+| Títulos não cancelados | 8 | 4 |
+| Original não cancelado | R$ 3.100,00 | R$ 600,00 |
+| Liquidado | R$ 540,00 | R$ 333,32 |
+| Pendente | R$ 2.560,00 | R$ 266,68 |
+| OPEN | 5 | 2 |
+| PARTIALLY_SETTLED | 3 | 0 |
+| SETTLED | 0 | 2 |
+| Cancelados | 3 | 1 |
+| Valor cancelado | R$ 660,25 | R$ 360,25 |
+
+#### Realizado e relatórios
+
+As compras geraram quatro títulos e um grupo. Dos R$ 2.000,00 originais, restaram R$ 1.600,00 pendentes. A coluna PURCHASE corresponde ao fluxo de 28/12/2026. A coluna consolidada reproduz o resumo da empresa A observado na homologação.
+
+| Indicador | PURCHASE | Consolidado da empresa A |
+|---|---:|---:|
+| Recebimentos brutos | R$ 0,00 | R$ 600,00 |
+| Estornos de recebimentos | R$ 0,00 | R$ 266,68 |
+| Recebimentos líquidos | R$ 0,00 | R$ 333,32 |
+| Pagamentos brutos | R$ 1.000,00 | R$ 1.473,33 |
+| Estornos de pagamentos | R$ 600,00 | R$ 933,33 |
+| Pagamentos líquidos | R$ 400,00 | R$ 540,00 |
+| Entradas | R$ 600,00 | R$ 1.533,33 |
+| Saídas | R$ 1.000,00 | R$ 1.740,01 |
+| Resultado líquido | −R$ 400,00 | −R$ 206,68 |
+| Liquidações | 2 | 12 |
+| Estornos | 1 | 7 |
+| Transações | 3 | 19 |
+
+- **Projeção PURCHASE de 01/01 a 31/03/2027.** Janeiro concentrou R$ 933,33, fevereiro R$ 333,33 e março R$ 333,34 a pagar. Os quatro títulos somaram R$ 1.600,00, com resultado projetado de −R$ 1.600,00 e sem vencidos anteriores.
+- **Próximos vencimentos.** Em 28/12/2026, a janela de 90 dias até 28/03/2027 trouxe três títulos em ordem crescente, totalizando R$ 1.266,66. O vencimento da terceira parcela de G ficou fora da janela, em 31/03/2027.
+- **Categorias.** A única categoria, Energia elétrica mensal, foi usada exclusivamente para homologação técnica. Quatro títulos emitidos somaram R$ 2.000,00 originais, R$ 400,00 liquidados e R$ 1.600,00 pendentes. Todos os indicadores RECEIVABLE ficaram zerados.
+- **Contas.** A única conta retornada, Conta bancária operacional, estava ativa e era do tipo BANK. Os pagamentos brutos de R$ 1.000,00 e estornos de R$ 600,00 resultaram em −R$ 400,00.
+
+#### Segurança, caixa e limites das evidências
+
+Sem autenticação houve HTTP 401 e sem x-company-id houve HTTP 400. No contexto da empresa B, a listagem de títulos da empresa A retornou 200 com lista vazia. A consulta direta do teste 32.2 retornou 404 e “Título não encontrado ou sem acesso.” A redação diferiu da previsão e manteve a proteção esperada.
+
+A matriz de permissões, verificada com apoio da automação, permite a OWNER e ADMIN o recebimento integrado, o tradicional e a leitura financeira. MANAGER pode receber sem integração e consultar títulos. CASHIER e EMPLOYEE ficam bloqueados nas três operações. Não se atribui à execução manual a cobertura de todos os perfis.
+
+| GET /api/cash/sessions | Cenário 01 | Cenário 33 |
+|---|---:|---:|
+| Sessões | 1 | 1 |
+| Status | CLOSED | CLOSED |
+| openingAmount | 100 | 100 |
+| closingAmount | 180 | 180 |
+| expectedClosingAmount | 181.8 | 181.8 |
+| difference | -1.8 | -1.8 |
+
+As respostas também coincidiram em IDs, datas, observações, responsáveis e cadastro do caixa. A comparação se limitou às respostas do endpoint de sessões. Não houve auditoria manual de todas as tabelas do caixa.
+
+Os testes **21.2, 30.2 e 33** foram aprovados pelos JSONs retornados, sem informação explícita dos respectivos códigos HTTP. A aprovação funcional não certifica integralmente a segurança ou a prontidão para produção. A Etapa 10 (vendas a prazo) é a próxima e ainda não começou. A integração com caixa físico permanece na Etapa 11. Desempenho, concorrência em escala e revisão de planos e índices permanecem na Etapa 12.
+
+### Insomnia — homologação da Etapa 9
+
+O roteiro abaixo preserva as condições e os códigos esperados para reprodução. Os resultados efetivamente observados estão na [homologação funcional](#homologação-funcional-da-etapa-9).
+
+Roteiro para o responsável pelo projeto. Execute uma requisição por vez em empresa de homologação, com dados exclusivos e sem operações paralelas. Recebimentos bem-sucedidos deixam estoque, movimentos e compras definitivos. Não há exclusão nem desfazimento de recebimento neste roteiro.
+
+**Convenções para todas as linhas**
+
+- Prefixe cada caminho com `http://localhost:3333/api/`. F significa `financial`, P significa `purchases`. Substitua os símbolos pelos IDs reais. Use Authorization com Bearer da sessão OWNER ou ADMIN e x-company-id da empresa A. Com corpo, inclua Content-Type application/json.
+- Em “Corpo / chave”, o traço indica ausência. Cada K é um valor novo de Idempotency-Key, salvo reenvio explícito. Não envie corpo nos GET. Omitir chave em PATCH de confirmação e recebimento tradicional.
+- Selecione produto ativo X de saldo S, fornecedor ativo Z, categoria ativa PAYABLE C, categoria RECEIVABLE R e conta ativa B da empresa A. Reserve também empresa D acessível, com categoria PAYABLE própria, e sessões de outros perfis se disponíveis. Consulte `GET products`, `GET suppliers`, `GET F/categories` e `GET F/accounts` se precisar dos IDs. Exija 200 e confira empresa e situação.
+- Escolha datas civis I (hoje em Fortaleza), V (hoje ou até 30 dias à frente) e J (dia 31 de janeiro futuro, posterior a I). Use E como 31 de março do ano de J. Faça as baixas e estorno no mesmo dia I ou ajuste as consultas por período. Guarde os resultados antes de avançar.
+- Cada linha depende das anteriores. Todos os GET e erros devem preservar o estado. Criação e confirmação não alteram estoque nem financeiro. Nenhum passo pode alterar caixa físico, vendas ou compras alheias. Após a última entrada, o saldo deve permanecer S + 6. Se algum perfil ou empresa estiver indisponível, registre a pendência sem alterar permissões no banco.
+
+**Corpos reutilizáveis**. Substitua as letras dentro das strings. Cada nova compra usa o mesmo modelo A1 e recebe ID próprio.
+
+```json
+{
+  "supplierId": "Z",
+  "discount": 2,
+  "additionalExpenses": 3,
+  "items": [{"productId": "X", "quantity": 2, "unitCost": 500, "discount": 1}]
+}
+```
+
+| Código | Corpo JSON |
+|---|---|
+| U1 | `{"financial":{"generatePayable":true,"categoryId":"C","issueDate":"I","firstDueDate":"V","installmentCount":1,"notes":"Homologação única"}}` |
+| G3 | `{"financial":{"generatePayable":true,"categoryId":"C","issueDate":"I","firstDueDate":"J","installmentCount":3,"notes":"Homologação parcelada"}}` |
+| INV | U1 com R no lugar de C |
+| BA | `{"amount":"400.00","financialAccountId":"B","paymentMethod":"PIX"}` |
+| BB | `{"amount":"600.00","financialAccountId":"B","paymentMethod":"PIX"}` |
+| MOT | `{"reason":"Homologação da compra"}` |
+
+| Nº | Método e caminho | Corpo / chave | HTTP e conferência |
+|---|---|---|---|
+| 1 | GET cash/sessions?page=1&limit=20 | — / — | 200. Guarde sessões, estados, responsáveis, valores e paginação. |
+| 2 | GET products/X | — / — | 200. Anote S. Consulte também GET stock/products/X/movements e guarde a contagem inicial. |
+| 3 | GET P?page=1&limit=20 | — / — | 200. Registre compras antigas para comparação. |
+| 4 | GET F/summary?origin=PURCHASE&startDate=I&endDate=I | — / — | 200. Guarde posição e realizado. Registre também a referência dos GET dos passos 28 a 30. |
+| 5 | POST P | A1 / — | 201. Guarde ID T, DRAFT, subtotal 999 e total 1000. |
+| 6 | PATCH P/T/confirm | — / — | 200. PENDING, X ainda em S. |
+| 7 | PATCH P/T/receive | — / — | 200. RECEIVED e stockMovementsCount igual a 1. |
+| 8 | GET F/payables?purchaseId=T | — / — | 200. Lista vazia. Repita o passo 2 e confira S + 2 e uma entrada. |
+| 9 | POST P | A1 / — | 201. Guarde ID U de outro DRAFT. |
+| 10 | PATCH P/U/confirm | — / — | 200. PENDING. GET F/payables?purchaseId=U ainda vazio. |
+| 11 | PATCH P/U/receive | U1 / K1 | 200. RECEIVED, uma entrada e total 1000. |
+| 12 | GET F/payables?purchaseId=U | — / — | 200. Guarde ID L do único título OPEN, PURCHASE, fornecedor Z, categoria C, vencimento V, sem grupo, pendente 1000.00. |
+| 13 | GET products/X | — / — | 200. Saldo S + 4. Confira duas entradas adicionais desde 2. |
+| 14 | PATCH P/U/receive | U1 / K1 | 200. Reenvio. Repita 12 e 13 e confira IDs, saldo e contagem iguais. |
+| 15 | PATCH P/U/receive | U1 / K2 | 409. Repita com G3 e K1 para verificar conflito de dados. Nenhuma nova entrada ou parcela. |
+| 16 | POST P | A1 / — | 201. Guarde ID G de outro DRAFT. |
+| 17 | PATCH P/G/confirm | — / — | 200. PENDING e saldo S + 4. |
+| 18 | PATCH P/G/receive | G3 / K3 | 200. RECEIVED, uma entrada adicional e saldo S + 6. |
+| 19 | GET F/payables?purchaseId=G | — / — | 200. Três títulos OPEN de 333.33, 333.33 e 333.34. Confira 31/01, último dia de fevereiro e 31/03. Consulte GET F/payables/installments/ID_DO_GRUPO e confira o mesmo grupo e total 1000.00. |
+| 20a | POST P | A1 / — | 201. Guarde ID N exclusivo para o teste negativo. |
+| 20b | PATCH P/N/confirm | — / — | 200. PENDING. Guarde estoque e histórico do produto. |
+| 20c | PATCH P/N/receive | INV / K4 | 409. Categoria de direção inválida. |
+| 21 | GET P/N | — / — | 200. PENDING sem recebimento. GET F/payables?purchaseId=N vazio. Repita 2, confira S + 6 e apenas três entradas desde a referência. Repita 4, pendente +2000 e realizado inalterado. |
+| 22 | POST F/payables/L/settlements | BA / K5 | 201. PARTIALLY_SETTLED, liquidado 400.00, pendente 600.00. |
+| 23 | POST F/payables/L/settlements | BB / K6 | 201. SETTLED, pendente 0.00. Guarde transaction.id como Q. |
+| 24 | POST F/payables/L/transactions/Q/reverse | MOT / K7 | 201. PARTIALLY_SETTLED, pendente 600.00. GET F/payables/L/transactions deve apresentar duas liquidações e um estorno. Compra U permanece RECEIVED. |
+| 25 | PUT F/payables/L | `{"originalAmount":"10.00"}` / K8 | 409. Valor original e vínculo preservados. |
+| 26 | PATCH F/payables/L/cancel | MOT / K9 | 409. Repita em PATCH F/payables/installments/ID_DO_GRUPO/cancel com MOT e K10. Espere 409 e confira as três parcelas intactas. |
+| 27 | GET F/summary?origin=PURCHASE&startDate=I&endDate=I | — / — | 200. Variações em PAYABLE de +2000 originais, +400 líquidos e +1600 pendentes. |
+| 28a | GET F/cash-flow/projected?origin=PURCHASE&startDate=J&endDate=E&groupBy=MONTH | — / — | 200. Some 1000 a pagar na série pelas parcelas e mais 600 apenas se V cair no intervalo. |
+| 28b | GET F/upcoming-due?origin=PURCHASE&days=90 | — / — | 200. Confira L com saldo 600 e apenas parcelas no intervalo, percorrendo páginas. |
+| 29 | GET F/cash-flow/realized?origin=PURCHASE&startDate=I&endDate=I | — / — | 200. Saídas +1000, entradas +600, resultado −400 em relação a 4. |
+| 30a | GET F/reports/categories?origin=PURCHASE&categoryId=C&startDate=I&endDate=I | — / — | 200. Quatro títulos adicionais, original +2000 e pagamento líquido +400. |
+| 30b | GET F/reports/accounts?origin=PURCHASE&financialAccountId=B&startDate=I&endDate=I | — / — | 200. Compare entradas e saídas com 29. Nenhuma movimentação pela emissão. |
+| 31 | PATCH P/N/receive | U1 / K11 | Sem Authorization, 401. Sem x-company-id com autenticação, 400. Com MANAGER, CASHIER e EMPLOYEE vinculados, 403. GET F/payables?purchaseId=U com MANAGER, 200, com CASHIER ou EMPLOYEE, 403. |
+| 32 | PATCH P/N/receive | U1 / K12 | Com contexto D, 404. Em A use categoria de D e espere 404. GET F/payables?purchaseId=U em D retorna 200 vazio. Volte a A e repita 21 apenas para N e estoque, ambos inalterados. |
+| 33 | GET cash/sessions?page=1&limit=20 | — / — | 200. Compare com 1. Confira também compras antigas e saldo final S + 6. |
+
+O roteiro deixa N pendente para comprovar a falha e preserva os históricos das três compras recebidas. Não realizar limpeza retroativa.
+
+### Validação automatizada da Etapa 9
+
+No encerramento documental passaram novamente o build, a validação Prisma e a tipagem estrita dos testes. Os resultados da suíte integrada são da execução anterior, durante a implementação. Não houve nova execução da suíte no encerramento. Os [33 casos novos](../api/tests/purchaseFinancialCases.ts) rodam sob a proteção da suíte de compras. A execução completa das cinco suítes em PostgreSQL 18 descartável, com quatro flags de integração e arquivos executados em série (`--test-concurrency=1`), aprovou 308 testes anteriores e 33 novos em 196,389 s. Foram 341 individuais e três agrupadores, 344 resultados do Node, zero falhas, ignorados ou cancelados.
+
+As requisições HTTP concorrentes dentro dos casos cobriram chaves iguais, chaves diferentes, disputa com o recebimento tradicional e desativação de categoria. Sete falhas induzidas por gatilhos temporários verificaram rollback no estoque, movimento, título, grupo, segunda parcela, atualização do status e confirmação da reserva. Cada caso conferiu ausência de efeitos parciais e reuso da chave. Também passaram limites monetários, datas, 120 parcelas, permissões, isolamento, pagamentos, estornos e os seis relatórios.
+
+Build, tipagem estrita dos testes e validação Prisma passaram. O diff de schema no banco principal de testes ficou vazio. Nos três bancos temporários foram conferidos histórico de nove migrations, chaves compostas, unicidades de compra/parcela e reserva, 13 CHECKs financeiros, índice de categoria, gatilho de imutabilidade e proteções de caixa. Os testes funcionais não medem desempenho em escala de produção. A homologação funcional foi aprovada nos 33 cenários, com complementação automatizada.
