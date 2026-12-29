@@ -1180,7 +1180,7 @@ As consultas usam SQL parametrizado e RepeatableRead somente leitura. O resumo c
 
 No PostgreSQL 18 descartável, EXPLAIN ANALYZE com BUFFERS mostrou HashAggregate nas movimentações, GroupAggregate na projeção e WindowAgg nos catálogos. Houve varreduras sequenciais de tabelas financeiras pequenas. A conferência do histórico usou os índices FinancialEntry_companyId_id_key e FinancialTransaction_original_key. A página de vencimentos usou índices compostos de cliente e fornecedor. Os planos representam uma amostra funcional pequena, com dados de teste, sem garantia de latência em produção.
 
-O [planejamento](ROADMAP.md#próximas-tarefas--financeiro) prevê a [Etapa 9](#etapa-9) para compras. Vendas a prazo (10) e caixa físico (11) continuam pendentes.
+O [planejamento](ROADMAP.md#próximas-tarefas--financeiro) prevê a [Etapa 9](#etapa-9) para compras. A integração de vendas a prazo está na [Etapa 10](#etapa-10). Caixa físico (11) continua pendente.
 
 Na Etapa 12, medir o custo da conferência de grandes históricos do resumo, volumes elevados de títulos, transações e parcelamentos, agregações por empresa, ordenação dos catálogos, páginas profundas e períodos de 366 dias. Avaliar memória, planos e latência sob concorrência com cardinalidade realista antes de propor índices. O snapshot vale por requisição. Uma liquidação entre duas páginas pode mudar a composição da segunda.
 
@@ -1560,7 +1560,7 @@ A matriz de permissões, verificada com apoio da automação, permite a OWNER e 
 
 As respostas também coincidiram em IDs, datas, observações, responsáveis e cadastro do caixa. A comparação se limitou às respostas do endpoint de sessões. Não houve auditoria manual de todas as tabelas do caixa.
 
-Os testes **21.2, 30.2 e 33** foram aprovados pelos JSONs retornados, sem informação explícita dos respectivos códigos HTTP. A aprovação funcional não certifica integralmente a segurança ou a prontidão para produção. A Etapa 10 (vendas a prazo) é a próxima e ainda não começou. A integração com caixa físico permanece na Etapa 11. Desempenho, concorrência em escala e revisão de planos e índices permanecem na Etapa 12.
+Os testes **21.2, 30.2 e 33** foram aprovados pelos JSONs retornados, sem informação explícita dos respectivos códigos HTTP. A aprovação funcional não certifica integralmente a segurança ou a prontidão para produção. A implementação seguinte está na [Etapa 10](#etapa-10). A integração com caixa físico permanece na Etapa 11. Desempenho, concorrência em escala e revisão de planos e índices permanecem na Etapa 12.
 
 ### Insomnia — homologação da Etapa 9
 
@@ -1645,3 +1645,127 @@ No encerramento documental passaram novamente o build, a validação Prisma e a 
 As requisições HTTP concorrentes dentro dos casos cobriram chaves iguais, chaves diferentes, disputa com o recebimento tradicional e desativação de categoria. Sete falhas induzidas por gatilhos temporários verificaram rollback no estoque, movimento, título, grupo, segunda parcela, atualização do status e confirmação da reserva. Cada caso conferiu ausência de efeitos parciais e reuso da chave. Também passaram limites monetários, datas, 120 parcelas, permissões, isolamento, pagamentos, estornos e os seis relatórios.
 
 Build, tipagem estrita dos testes e validação Prisma passaram. O diff de schema no banco principal de testes ficou vazio. Nos três bancos temporários foram conferidos histórico de nove migrations, chaves compostas, unicidades de compra/parcela e reserva, 13 CHECKs financeiros, índice de categoria, gatilho de imutabilidade e proteções de caixa. Os testes funcionais não medem desempenho em escala de produção. A homologação funcional foi aprovada nos 33 cenários, com complementação automatizada.
+
+## Etapa 10
+
+**Etapa 10 homologada e concluída em 29/12/2026.**
+
+As etapas 0 a 10 estão concluídas, totalizando 11 de 13 (84,62%). As etapas 11 e 12 permanecem pendentes. [Roteiro manual no Insomnia](VENDAS_PRAZO.md). Permanecem 42 endpoints financeiros. Foram ampliadas duas rotas comerciais e uma consulta financeira, sem alteração do schema, migration, novo enum ou dependência.
+
+### Finalizar e consultar
+
+Use autenticação Bearer e x-company-id de vínculo ativo. Envie JSON em `PATCH /api/sales/:id/finalize`. Sem corpo, com `{}` ou com `{"financial":{"generateReceivable":false}}`, a soma aprovada deve continuar igual ao total. Nesse modo não há reserva financeira. Exemplo integrado com Idempotency-Key obrigatória, usando o identificador real da categoria da empresa no lugar de C.
+
+```json
+{
+  "financial": {
+    "generateReceivable": true,
+    "categoryId": "C",
+    "issueDate": "2026-12-29",
+    "firstDueDate": "2027-01-31",
+    "installmentCount": 3,
+    "notes": "Venda parcelada"
+  }
+}
+```
+
+Somente notes é opcional no plano ativo (nulo ou texto não vazio de até 2000 caracteres após retirar espaços externos). A flag desativada deve vir sozinha. Campos extras, inclusive cliente, empresa, venda, origem, status e valores, são inválidos. As datas civis reais usam YYYY-MM-DD nos anos 0001 a 9999, com primeiro vencimento a partir da emissão e último dentro do limite. O número de parcelas é inteiro de 1 a 120.
+
+O servidor calcula os itens pelo preço cadastrado e quantidade com arredondamento monetário HALF_UP e deduz os descontos por item e geral. Sob trava, usa o total persistido menos os Payment APPROVED em Prisma.Decimal. Não há troco aplicado além do total. O saldo deve ser positivo, até 9.999.999.999,99, com pelo menos um centavo por parcela. Exige-se cliente ativo da própria venda e categoria ativa RECEIVABLE, ambos da empresa autorizada. Não há retroatividade.
+
+Cada FinancialEntry é RECEIVABLE, SALE, OPEN, com descrição `Venda <id>`, autor da sessão autenticada, venda, cliente, categoria, datas e observações. Inicia com settledAmount zero, sem compra, fornecedor ou transação. Com uma parcela, recebe o saldo inteiro, número 1 e grupo nulo. Com várias, há um FinancialInstallmentGroup SALE e somente as parcelas constituem dívida. A divisão em centavos atribui o resto à última. R$ 1.000,00 em três gera 333,33 + 333,33 + 333,34. O exemplo vence em 31/01, 28/02 e 31/03, com o dia original limitado pelo fim de cada mês.
+
+O HTTP 200 mantém message, sale com itens, pagamentos, status COMPLETED e cashSessionId, stockMovementsCount e cashMovementsCount. Uma venda de um produto sem entrada registra um movimento de estoque e zero de caixa. Exige a mesma sessão única aberta do operador. Cada pagamento aprovado real gera SALE_PAYMENT. Somente CASH altera o dinheiro esperado.
+
+`GET /api/financial/receivables?saleId=<id>&origin=SALE&page=1&limit=20` retorna 200 com receivables e pagination (page, limit, total, totalPages). Vale a ordenação anterior. Pode combinar status, customerId, categoryId e intervalos de emissão ou vencimento. Identificador válido sem títulos visíveis retorna lista vazia. Origem incompatível, ID malformado ou uso do filtro em contas a pagar ou na listagem de grupos retorna 400. Use installmentGroupId no detalhe de parcelamento.
+
+### Cancelamento e idempotência
+
+Em `PATCH /api/sales/:id/cancel`, envie por exemplo `{"reason":"Venda lançada em duplicidade","cashRefundConfirmed":false}`. Somente esses dois campos são aceitos. A validação agora rejeita também arrays e propriedades desconhecidas antes ignoradas. Na operação integrada são obrigatórios motivo não vazio (até 2000 caracteres) e Idempotency-Key. A confirmação é booleana e opcional. O cancelamento tradicional mantém motivo e chave opcionais.
+
+A venda concluída repõe estoque uma vez. Todos os títulos precisam estar OPEN, sem saldo liquidado nem qualquer transação, inclusive estornada. O cancelamento preserva originais e grava cancelledAt, cancelledById e cancelReason. O grupo deriva CANCELLED do conjunto de parcelas. Histórico em uma parcela bloqueia tudo com 409. Não há edição ou cancelamento manual de títulos ou grupos SALE.
+
+A confirmação verdadeira exige pagamento CASH, recebimento correspondente, saldo suficiente e sessão original aberta. Falha retorna 409 e desfaz tudo. Sem confirmação, dinheiro recebido continua pendente de devolução. Eletrônicos exigem tratamento separado. Os pagamentos e movimentos originais permanecem. O 200 inclui message, sale, stockRestored, stockMovementsCount, paymentRefundRequired, approvedPaymentsTotal, refundNotice, cashRefundsRegistered, cashSessionWasClosed e electronicRefundRequired.
+
+| Perfil | Finalizar tradicional | Cancelar tradicional concluída | Finalizar ou cancelar integrada | Ler títulos e relatórios |
+| --- | --- | --- | --- | --- |
+| OWNER, ADMIN | Sim | Sim | Sim | Sim |
+| MANAGER | Sim | Sim | Não | Sim |
+| CASHIER | Sim | Não | Não | Não |
+| EMPLOYEE | Não | Não | Não | Não |
+
+Idempotency-Key aceita 1 a 128 caracteres ASCII entre letras, dígitos, ponto, sublinhado, dois-pontos e hífen. A unicidade é por empresa, operação (sale.finalize.financial ou sale.cancel.financial) e chave. O fingerprint inclui empresa, operação, venda e configuração normalizada. O cancelamento normaliza confirmação ausente para falso. Repetições autorizadas retornam 200 com a venda e os efeitos persistidos, sem recalcular a dívida ou reaplicar movimentos. A resposta reflete o estado atual, inclusive após cancelamento ou fechamento posterior. A mesma chave com outros dados ou outra venda visível dá 409. Outra chave para venda já concluída dá 409. Rollback libera a reserva. A autenticação e o vínculo atuais são verificados em cada requisição.
+
+### Consistência e relatórios
+
+1. runSaleTransaction trava Sale por empresa e ID. Edição e pagamento também serializam nessa linha. Na finalização integrada reserva a chave, confere estado, saídas, itens, pagamentos e saldo. Bloqueia categoria e depois cliente com FOR SHARE na ordem de validateLinks.
+2. Trava produtos por ID ordenado, baixa condicionalmente e registra EXIT. Confere a sessão, registra entradas comerciais, emite grupo e títulos e conclui a venda. A reserva confirma no mesmo commit. Qualquer rejeição após gravação lança erro para rollback, preservando os pagamentos anteriores.
+3. O cancelamento detecta títulos sob a trava da venda, exige permissão e reserva a chave. Trava FinancialEntry por ID, confere a composição e atualiza condicionalmente todas as parcelas com nova leitura do histórico após a espera. A liquidação trava o mesmo título. Contagem divergente aborta. Seguem produtos em ordem, ENTRY, sessão original, eventual SALE_REFUND e status comercial. A restrição única por empresa, venda e número protege também o título avulso.
+
+Erros trazem error e, em validações, eventualmente details. Entrada, chave, falta de cliente, plano inválido, falta de sessão ou estoque insuficiente dão 400. Autenticação inválida dá 401, perfil insuficiente 403, recurso fora do escopo 404, cliente inativo, categoria incompatível, ambiguidade de sessão e conflitos financeiros 409. Falhas internas dão 500 genérico.
+
+Liquidações e estornos individuais usam a conta financeira e o histórico imutável já existentes. Os seis relatórios aceitam origin=SALE. Emissão usa issueDate, projeção e vencimentos usam o saldo por dueDate, posição separa cancelados e realizado usa a data das transações em America/Fortaleza. O realizado mede recebimentos de títulos menos seus estornos. A entrada comercial fica no caixa, fora do realizado financeiro. Nenhum desses relatórios isoladamente representa todo o faturamento. Não há reabertura de caixa, estorno bancário, análise de crédito nem integração adicional de liquidações com caixa físico.
+
+### Verificações automatizadas da Etapa 10
+
+Em api, após preparar o cluster isolado e os dois bancos vazios conforme a seção de migrations, habilite FINANCIAL_INTEGRATION, FINANCIAL_MIGRATIONS, PURCHASE_INTEGRATION e CASH_INTEGRATION com valor 1 no processo. Execute uma só vez por preparação dos bancos de migrations.
+
+```sh
+node --import tsx --test --test-concurrency=1 tests/cash.test.ts tests/purchase.test.ts tests/financial.test.ts tests/financialHttp.test.ts tests/financialMigrations.test.ts
+```
+
+Passaram 341 casos anteriores e [31 novos](../api/tests/saleFinancialCases.ts) em 124,800 s. Foram 372 individuais, três agrupadores e 375 registros aprovados, sem falhas, ignorados, pendentes ou cancelados. Build, validação Prisma, tipagem estrita e comparação do schema passaram. Os três bancos temporários tinham nove migrations, 13 CHECKs financeiros, os índices de unicidade da venda/parcela, reserva e categoria, a proteção de sessão aberta, CashMovement_positive e FinancialTransaction_immutable.
+
+Houve concorrência entre finalizações com chaves iguais e distintas, modalidade tradicional, pagamento, edição, cancelamento, desativação de cliente e categoria, disputa de estoque e liquidação contra cancelamento. Doze falhas induzidas no PostgreSQL cobriram baixa, movimento, caixa, grupo, primeiro título, segunda parcela, conclusão da venda, commit da reserva, cancelamento de título, reposição, reembolso físico e atualização do cancelamento. A suíte comparou o estado persistido e repetiu cada operação com a chave original. Nenhum gatilho de ensaio faz parte das migrations.
+
+A execução anterior não mede carga de produção. No encerramento documental, passaram o build TypeScript, a validação Prisma e a tipagem estrita dos testes. Os 372 testes individuais correspondem à implementação anterior, sem nova execução da suíte integrada no encerramento.
+
+### Homologação manual reduzida da Etapa 10
+
+Em 29/12/2026, o responsável pelo projeto aprovou **16 de 16 cenários**. O recorte evitou repetir verificações automatizadas. O [roteiro de 66 passos](VENDAS_PRAZO.md) permanece como referência e não foi executado integralmente. As evidências abaixo foram fornecidas pelo responsável.
+
+| Cenários aprovados | Verificações manuais |
+| --- | --- |
+| 1 a 4 | Estoque inicial, vendas anteriores, posição financeira inicial e histórico de caixa |
+| 5 e 6 | Abertura e consulta do caixa aberto |
+| 7 a 10 | Venda tradicional, venda totalmente fiada, parcelamento com entrada e reenvio idempotente |
+| 11 a 13 | Liquidação parcial, estorno e cancelamento integrado da venda parcelada |
+| 14 a 16 | Estoque final, posição financeira final e conferência e fechamento do caixa |
+
+#### Vendas e estoque
+
+- **Tradicional** — `cmy8zw1w100031lq04o2bniwk`, COMPLETED. Os R$ 25,90 foram pagos integralmente em dinheiro. Houve um movimento de estoque e um de caixa.
+- **Totalmente fiada** — `cmy900xvv000d1lq006k65o1w`, COMPLETED. A venda de R$ 51,80 gerou um movimento de estoque, sem pagamento imediato ou movimento de caixa na finalização. O título SALE `cmy9030ta000k1lq0stvxp62t` recebeu R$ 20,00 via Pix bancário. Após o estorno integral dessa liquidação, voltou a OPEN com R$ 51,80 originais, R$ 0,00 liquidados e R$ 51,80 pendentes.
+- **Parcelada com entrada** — `cmy90688j000m1lq0tkdmrup6`. Dos R$ 103,60, a entrada em dinheiro foi de R$ 20,00 e o grupo `b81870b8-63b8-4061-9539-cb27abaf72ed` financiou R$ 83,60. O reenvio da finalização com a mesma chave reproduziu a resposta original nesse cenário. O cancelamento integrado devolveu quatro unidades ao estoque e registrou a devolução dos R$ 20,00 no caixa. As parcelas conservaram valores originais, vínculos e dados de auditoria.
+
+| Parcela | Vencimento | Original | Situação final | Pendente |
+| --- | --- | ---: | --- | ---: |
+| 1 | 31/01/2027 | R$ 27,86 | CANCELLED | R$ 0,00 |
+| 2 | 28/02/2027 | R$ 27,86 | CANCELLED | R$ 0,00 |
+| 3 | 31/03/2027 | R$ 27,88 | CANCELLED | R$ 0,00 |
+
+O arroz passou de 33 para 30 unidades. O óleo permaneceu com 7 unidades e os preços foram preservados. Os saldos e a consulta das parcelas são compatíveis com ausência de duplicidade. Não houve auditoria independente de todos os movimentos persistidos.
+
+#### Posição financeira consolidada
+
+| Direção | Original não cancelado | Liquidado | Pendente |
+| --- | ---: | ---: | ---: |
+| A pagar | R$ 3.100,00 | R$ 540,00 | R$ 2.560,00 |
+| A receber | R$ 651,80 | R$ 333,32 | R$ 318,48 |
+
+Havia cinco títulos a receber não cancelados e quatro cancelados. Os cancelados somaram R$ 443,85.
+
+| Fluxo realizado | Bruto | Estornos | Líquido |
+| --- | ---: | ---: | ---: |
+| Recebimentos | R$ 620,00 | R$ 286,68 | R$ 333,32 |
+| Pagamentos | R$ 1.473,33 | R$ 933,33 | R$ 540,00 |
+
+As 21 transações incluíram 13 liquidações e 8 estornos. Entradas de R$ 1.553,33 e saídas de R$ 1.760,01 resultaram em −R$ 206,68. A liquidação via Pix e seu estorno aumentaram os totais brutos sem alterar o resultado líquido.
+
+#### Caixa e limites das evidências
+
+A sessão `cmy8zr5c700011lq0hg8zby4v` terminou CLOSED. A abertura de R$ 100,00 mais R$ 45,90 de entradas menos R$ 20,00 de saídas resultou em R$ 125,90 esperados e informados, com diferença de R$ 0,00. Suprimentos e sangrias foram zero. A observação de fechamento foi registrada.
+
+A observação de abertura retornou nula. Foi enviado openingNotes, mas o contrato de POST /api/cash/open recebe notes. O serviço encaminha notes e o modelo grava openingNotes. O código foi preservado. A sessão histórica foi consultada antes da rodada, sem nova leitura após o fechamento da nova sessão.
+
+Nem todas as evidências incluíram códigos HTTP. Os códigos do roteiro são expectativas. Concorrência, rollback, isolamento multiempresa e permissões tiveram cobertura detalhada na automação anterior. A validação geral e os testes de desempenho continuam previstos para a Etapa 12.

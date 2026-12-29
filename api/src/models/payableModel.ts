@@ -26,7 +26,7 @@ export function listEntries(type: FinancialEntryType, companyId: string, filters
     status: { in: ["OPEN", "PARTIALLY_SETTLED"] }, dueDate: { lt: today },
   };
   const where: Prisma.FinancialEntryWhereInput = {
-    companyId, type, status, origin, categoryId, supplierId, customerId, purchaseId: filters.purchaseId,
+    companyId, type, status, origin, categoryId, supplierId, customerId, purchaseId: filters.purchaseId, saleId: filters.saleId,
     description: search ? { contains: search.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" } : undefined,
     issueDate: { gte: filters.issueDateFrom, lte: filters.issueDateTo },
     dueDate: { gte: filters.dueDateFrom, lte: filters.dueDateTo },

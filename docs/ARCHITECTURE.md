@@ -222,7 +222,7 @@ flowchart TD
     D[DRAFT com itens] --> P[Registrar pagamentos no rascunho]
     D -->|Finalizar| L
     P -->|Finalizar| L[Travar venda e conferir estado, itens e saídas anteriores]
-    L --> T{Total aprovado igual ao total da venda?}
+    L --> T{Quitação integral tradicional ou saldo positivo com plano válido?}
     T -->|Não| X[Rollback da finalização]
     T -->|Sim| B[Agrupar produtos, travar e baixar estoque com EXIT]
     B -->|Falha de estoque| X
@@ -230,8 +230,12 @@ flowchart TD
     S -->|Não| X
     S -->|Sim| M[Registrar SALE_PAYMENT por pagamento aprovado]
     M -->|Conflito| X
-    M -->|Sucesso| V[COMPLETED vinculada à sessão]
-    V -->|Cancelar com permissão| R[Repor estoque com ENTRY]
+    M -->|Sucesso| I[Emitir títulos se houver plano]
+    I -->|Erro| X
+    I -->|Sucesso| V[COMPLETED vinculada à sessão]
+    V -->|Cancelar com permissão| H[Cancelar títulos vinculados se abertos e sem histórico]
+    H -->|Bloqueio| Y
+    H -->|Sucesso ou tradicional| R[Repor estoque com ENTRY]
     R --> Q{Devolução em dinheiro confirmada?}
     Q -->|Não| C[CANCELLED]
     Q -->|Sim| F{Sessão original aberta, recebimentos conferidos e saldo suficiente?}
@@ -239,6 +243,10 @@ flowchart TD
     G --> C
     F -->|Não| Y[Rollback do cancelamento]
 ```
+
+Na [Etapa 10](FINANCIAL.md#etapa-10), saleFinancialService prepara as operações financeiras executadas por saleModel no mesmo cliente transacional. A venda sob trava define o cliente, o total, os pagamentos e a existência de obrigações. O serviço reutiliza validateLinks, schedule e insert. A reserva FinancialRequest identifica a operação e a venda. O replay consulta os efeitos persistidos. As parcelas são as únicas obrigações do grupo.
+
+A [homologação reduzida de 29/12/2026](FINANCIAL.md#homologação-manual-reduzida-da-etapa-10) encerrou a Etapa 10 com 16 cenários aprovados. A integração ampliou PATCH /api/sales/:id/finalize, PATCH /api/sales/:id/cancel e GET /api/financial/receivables. Foram mantidos os 42 endpoints financeiros, o schema e as migrations existentes. A liquidação via Pix e seu estorno foram registrados na conta financeira. A entrada comercial em dinheiro e sua devolução foram registradas no caixa físico.
 
 A sessão é do usuário que finaliza. A baixa ocorre antes da busca da sessão dentro da transação, por isso uma falha tardia precisa desfazê-la. Os pagamentos previamente registrados no rascunho permanecem. Não há associação retroativa de pagamentos históricos a sessões.
 

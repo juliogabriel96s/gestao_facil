@@ -1,3 +1,5 @@
+import { cancelReceivables, financing } from "./saleFinancialService";
+import type { ReceiptFinancial } from "../utils/purchaseReceiptValidators";
 import {
   PaymentMethod,
   PaymentStatus,
@@ -467,14 +469,16 @@ export async function listSalePayments(
 export async function finalizeSale(
   context: AuthorizedCompanyContext,
   userId: string,
-  saleId: string
+  saleId: string,
+  financial: ReceiptFinancial | null = null
 ): Promise<FinalizeSaleResult> {
   assertCompanyRole(context.membership, OPERATE_SALE_ROLES);
 
   const result = await finalizeSaleTransaction(
     context.company.id,
     saleId,
-    userId
+    userId,
+    financial ? financing(context, userId, saleId, financial) : undefined
   );
 
   switch (result.status) {
@@ -549,17 +553,14 @@ export async function cancelSale(
   context: AuthorizedCompanyContext,
   userId: string,
   saleId: string,
-  input: CancelSaleInput
+  input: CancelSaleInput,
+  requestId?: string
 ): Promise<CancelSaleResult> {
   const companyId = context.company.id;
   const currentSale = await findSaleByIdInCompany(companyId, saleId);
 
   if (!currentSale) {
     throw new SaleError("Venda não encontrada ou sem acesso.", 404);
-  }
-
-  if (currentSale.status === SaleStatus.CANCELLED) {
-    throw new SaleError("Esta venda já está cancelada.", 409);
   }
 
   if (currentSale.status === SaleStatus.COMPLETED) {
@@ -574,7 +575,8 @@ export async function cancelSale(
     userId,
     currentSale.status,
     input.cashRefundConfirmed === true,
-    input.reason
+    input.reason,
+    cancelReceivables(context, userId, saleId, input, requestId)
   );
 
   switch (result.status) {

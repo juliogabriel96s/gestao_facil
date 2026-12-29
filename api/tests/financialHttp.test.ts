@@ -1,3 +1,4 @@
+import { saleFinancialCases } from "./saleFinancialCases";
 import { testReports } from "./financialReportCases";
 import { testReversals } from "./reversalCases";
 import { testInstallments } from "./installmentCases";
@@ -357,4 +358,5 @@ test("HTTP financeiro em PostgreSQL descartável", {
   await testReversals(t, call, userId);
   await testInstallments(t, call, userId);
   await testReports(t, call, userId);
+  await saleFinancialCases(t, base.replace(/financial\/$/, ""), session.token, userId);
 });

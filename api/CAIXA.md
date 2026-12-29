@@ -32,9 +32,9 @@ Classificação por leitura do código antes das correções. A coluna final res
 
 ## Regras e implantação
 
-- OWNER, ADMIN e MANAGER cadastram caixas e cancelam vendas concluídas. CASHIER também pode consultar dados da empresa e operar sua própria sessão. EMPLOYEE fica sem acesso ao módulo. O registro físico é identificado pelo ID. Se houver várias sessões do operador, informe o caixa nas operações manuais e a sessão no histórico de movimentos. Para finalizar uma venda, mantenha uma única sessão aberta do operador na empresa.
+- OWNER, ADMIN e MANAGER cadastram caixas e cancelam vendas tradicionais concluídas. Para vendas com recebíveis, o cancelamento exige OWNER ou ADMIN. CASHIER também pode consultar dados da empresa e operar sua própria sessão. EMPLOYEE fica sem acesso ao módulo. O registro físico é identificado pelo ID. Se houver várias sessões do operador, informe o caixa nas operações manuais e a sessão no histórico de movimentos. Para finalizar uma venda, mantenha uma única sessão aberta do operador na empresa.
 - O saldo físico soma abertura, recebimentos CASH e suprimentos, depois subtrai sangrias e devoluções CASH confirmadas. totalSales e salesByPaymentMethod são recebimentos brutos. Os valores Decimal são serializados como strings.
-- A finalização usa a sessão do usuário que finaliza. O pagamento em rascunho só entra no caixa na finalização. O total aprovado precisa coincidir com a venda. Não há associação retroativa.
+- A finalização usa a sessão do usuário que finaliza. O pagamento em rascunho só entra no caixa na finalização. No fluxo tradicional o total aprovado precisa coincidir com a venda. Na [venda a prazo](../docs/FINANCIAL.md#etapa-10), apenas a entrada aprovada gera SALE_PAYMENT. Mesmo sem entrada, exige-se uma sessão aberta. O saldo financiado e as liquidações financeiras ficam fora de totals.totalSales e totals.expectedCash. A devolução confirmada abrange apenas a entrada em dinheiro e exige sessão original aberta. O histórico de liquidações do título impede cancelar a venda mesmo após estorno. Não há associação retroativa.
 - Idempotency-Key é opcional para compatibilidade. Use uma chave inédita por operação e repita a mesma chave ao reenviar. São aceitos de 1 a 128 caracteres alfanuméricos, ponto, hífen, dois-pontos e sublinhado. Sangrias e suprimentos compartilham o escopo da empresa. Pagamentos usam o escopo da venda. Repetições não geram novo lançamento com a mesma chave. Podem retornar 409 ou falhar antes por saldo ou status. Sem chave, dois pedidos iguais podem representar duas operações.
 - PATCH /api/sales/:id/cancel aceita {"reason":"Devolução integral","cashRefundConfirmed":true} somente para devolução integral do dinheiro recebida pelo cliente, com sessão original aberta, recebimento correspondente e saldo suficiente. Falha retorna 409 e desfaz o cancelamento. Sem confirmação, cancele com {"reason":"Cancelamento"} e confira paymentRefundRequired e electronicRefundRequired. O dinheiro permanece no saldo. Não há endpoint para reembolso posterior ou parcial. Pendências exigem conciliação externa. Não repita o cancelamento para tentar registrar devolução. Pix e cartão não geram estorno bancário automático. Sessões fechadas permanecem intactas.
 - A migration é transacional e não apaga nem preenche dados históricos. Antes de aplicá-la ao banco configurado, verificar caixas órfãos, nomes repetidos por empresa, múltiplas sessões abertas por caixa e divergências de schema. Essas condições podem impedir a aplicação. Conferir manualmente sessões antigas sem movimentos, pois totais reconstruídos podem estar incompletos. A aplicação nesse banco continua pendente de autorização.
@@ -104,12 +104,16 @@ Content-Type: application/json
 
 {
   "cashRegisterId": "{{ _.register }}",
-  "openingBalance": 100,
+  "openingAmount": 100,
   "notes": "Início do turno"
 }
 ```
 
 201 · Copie session.id para session.
+
+A abertura aceita `openingAmount`, usado na homologação, ou `openingBalance`. Envie apenas um deles. Se os dois estiverem presentes, `openingBalance` tem prioridade. A resposta traz o valor em `session.openingAmount`.
+
+Envie a observação de abertura em `notes`. A resposta a apresenta em `session.openingNotes`. Na [homologação reduzida da Etapa 10](../docs/FINANCIAL.md#homologação-manual-reduzida-da-etapa-10), o envio de `openingNotes` na abertura resultou em observação nula. O fechamento registrou a observação corretamente. A sessão fechou com R$ 125,90 esperados e contados após abertura de R$ 100,00, entradas de R$ 45,90 e devolução de R$ 20,00.
 
 ### GET /api/cash/current
 

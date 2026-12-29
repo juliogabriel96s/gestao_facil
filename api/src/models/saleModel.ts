@@ -499,10 +499,25 @@ async function runSaleTransaction<T extends FinalizeSaleTxResult | CancelSaleTxR
   }
 }
 
+type Tx = Prisma.TransactionClient;
+
+export interface SaleFinancing {
+  replay(tx: Tx): Promise<boolean>;
+  prepare(tx: Tx, customerId: string | null, balance: Prisma.Decimal): Promise<() => Promise<void>>;
+}
+
+async function saleSnapshot(tx: Tx, companyId: string, id: string) {
+  const sale = await tx.sale.findFirstOrThrow({ where: { id, companyId }, select: saleWithDetailsSelect });
+  const where = { companyId, saleId: id };
+  const stockMovementsCount = await tx.stockMovement.count({ where: { ...where, type: "EXIT" } });
+  return { sale, stockMovementsCount };
+}
+
 export async function finalizeSaleTransaction(
   companyId: string,
   id: string,
-  userId: string
+  userId: string,
+  financing?: SaleFinancing
 ): Promise<FinalizeSaleTxResult> {
   return runSaleTransaction<FinalizeSaleTxResult>(async (tx) => {
     const rows = await tx.$queryRaw<LockedSaleRow[]>`
@@ -518,6 +533,11 @@ export async function finalizeSaleTransaction(
       return { status: "NOT_FOUND" };
     }
 
+    if (await financing?.replay(tx)) {
+      const snapshot = await saleSnapshot(tx, companyId, id);
+      const cashMovementsCount = await tx.cashMovement.count({ where: { companyId, saleId: id, type: "SALE_PAYMENT" } });
+      return { status: "SUCCESS", ...snapshot, cashMovementsCount };
+    }
     if (lockedSale.status === SaleStatus.COMPLETED) {
       return { status: "ALREADY_FINALIZED" };
     }
@@ -561,6 +581,7 @@ export async function finalizeSaleTransaction(
       where: { id, companyId },
       select: {
         total: true,
+        customerId: true,
         payments: {
           select: {
             id: true,
@@ -580,7 +601,8 @@ export async function finalizeSaleTransaction(
       .filter((payment) => payment.status === PaymentStatus.APPROVED)
       .reduce((sum, payment) => sum.plus(payment.amount), new Prisma.Decimal(0));
 
-    if (!paid.equals(saleTotals.total)) {
+    const issue = await financing?.prepare(tx, saleTotals.customerId, saleTotals.total.minus(paid));
+    if (!financing && !paid.equals(saleTotals.total)) {
       return {
         status: "INSUFFICIENT_PAYMENT",
         total: saleTotals.total,
@@ -675,6 +697,7 @@ export async function finalizeSaleTransaction(
       return { status: "DUPLICATE_CASH_MOVEMENT" };
     }
 
+    await issue?.();
     const sale = await tx.sale.update({
       where: { id },
       data: {
@@ -700,7 +723,8 @@ export async function cancelSaleTransaction(
   userId: string,
   expectedStatus: SaleStatus,
   confirmed: boolean,
-  reason?: string | null
+  reason: string | null | undefined,
+  cancelLinked: (tx: Tx, state: SaleStatus) => Promise<boolean>
 ): Promise<CancelSaleTxResult> {
   return runSaleTransaction<CancelSaleTxResult>(async (tx) => {
     const rows = await tx.$queryRaw<LockedSaleRow[]>`
@@ -714,6 +738,19 @@ export async function cancelSaleTransaction(
     const lockedSale = rows[0];
     if (!lockedSale) {
       return { status: "NOT_FOUND" };
+    }
+
+    if (await cancelLinked(tx, lockedSale.status)) {
+      const snapshot = await saleSnapshot(tx, companyId, id);
+      const approvedPaymentsTotal = snapshot.sale.payments
+        .filter(p => p.status === PaymentStatus.APPROVED)
+        .reduce((sum, p) => sum.plus(p.amount), new Prisma.Decimal(0));
+      const cashRefundsRegistered = await tx.cashMovement.count({ where: { companyId, saleId: id, type: "SALE_REFUND" } });
+      const session = await tx.cashSession.findFirst({
+        where: { id: lockedSale.cashSessionId!, cashRegister: { companyId } }, select: { closedAt: true },
+      });
+      return { status: "SUCCESS", ...snapshot, stockRestored: true, approvedPaymentsTotal,
+        cashRefundsRegistered, cashSessionWasOpen: !session?.closedAt, cashSessionWasClosed: !!session?.closedAt };
     }
 
     if (lockedSale.status === SaleStatus.CANCELLED) {
@@ -763,7 +800,7 @@ export async function cancelSaleTransaction(
           FOR UPDATE
         `;
 
-        await tx.product.updateMany({
+        const restored = await tx.product.updateMany({
           where: {
             id: productId,
             companyId,
@@ -775,6 +812,7 @@ export async function cancelSaleTransaction(
           },
         });
 
+        if (!restored.count) return { status: "NOT_FOUND" };
         await tx.stockMovement.create({
           data: {
             companyId,

@@ -2827,6 +2827,8 @@ export function validateCancelSaleInput(
   const { reason } = body as Record<string, unknown>;
   const errors: string[] = [];
   const data: CancelSaleInput = {};
+  if (Array.isArray(body) || Object.keys(body).some(k => k !== "reason" && k !== "cashRefundConfirmed"))
+    return { valid: false, errors: ["Informe apenas reason e cashRefundConfirmed."] };
   const confirmed = (body as Record<string, unknown>).cashRefundConfirmed;
   if (typeof confirmed === "boolean") data.cashRefundConfirmed = confirmed;
   else if (confirmed !== undefined) errors.push("cashRefundConfirmed deve ser booleano.");

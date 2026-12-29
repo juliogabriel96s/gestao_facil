@@ -19,6 +19,7 @@ export type EntryWrite = { requestId: string } & (
 );
 export interface EntryFilters extends PaginationQuery {
   purchaseId?: string;
+  saleId?: string;
   status?: FinancialEntryStatus;
   origin?: "MANUAL" | "PURCHASE" | "SALE";
   overdue?: boolean;
@@ -177,12 +178,17 @@ export function validateEntryFilters(type: FinancialEntryType, query: Record<str
   if (!pagination.valid) return pagination;
   const data: EntryFilters = pagination.data;
   const party = type === "PAYABLE" ? "supplierId" : "customerId";
+  if (query.saleId !== undefined) {
+    if (type !== "RECEIVABLE" || !validId(query.saleId) || (query.origin && query.origin !== "SALE"))
+      return invalid("Filtro de venda inválido.");
+    data.saleId = query.saleId;
+  }
   if (query.purchaseId !== undefined) {
     if (type !== "PAYABLE" || !validId(query.purchaseId) || (query.origin && query.origin !== "PURCHASE"))
       return invalid("Filtro de compra inválido.");
     data.purchaseId = query.purchaseId;
   }
-  if (Object.keys(query).some(k => k !== party && k !== "purchaseId" && !filters.includes(k)) || (data.page - 1) * data.limit > 2147483647) {
+  if (Object.keys(query).some(k => k !== party && k !== "purchaseId" && k !== "saleId" && !filters.includes(k)) || (data.page - 1) * data.limit > 2147483647) {
     return invalid("Parâmetros inválidos.");
   }
   if (query.status !== undefined) {

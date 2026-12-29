@@ -20,6 +20,8 @@ import {
   validateListSalesQuery,
   validateUpdateSaleInput,
 } from "../utils/validators";
+import { FinancialError } from "../services/financialService";
+import { validateReceipt } from "../utils/purchaseReceiptValidators";
 
 function getIdParam(req: Request, paramName = "id"): string | null {
   const rawId = req.params[paramName];
@@ -36,7 +38,7 @@ function handleControllerError(
   error: unknown,
   logContext: string
 ): void {
-  if (error instanceof SaleError || error instanceof CompanyError) {
+  if (error instanceof FinancialError || error instanceof SaleError || error instanceof CompanyError) {
     res.status(error.statusCode).json({ error: error.message });
     return;
   }
@@ -45,7 +47,7 @@ function handleControllerError(
     res.status(409).json({ error: "Requisição duplicada ou conflito de operações." });
     return;
   }
-  console.error(logContext, error);
+  console.error(logContext);
   res.status(500).json({ error: "Erro interno do servidor." });
 }
 
@@ -208,8 +210,13 @@ export async function finalize(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const validation = validateReceipt(req.body, req.get("Idempotency-Key"), "generateReceivable");
+  if (!validation.valid) {
+    res.status(400).json({ error: "Dados inválidos.", details: validation.errors });
+    return;
+  }
   try {
-    const result = await finalizeSale(context, userId, saleId);
+    const result = await finalizeSale(context, userId, saleId, validation.data);
 
     res.status(200).json({
       message: "Venda finalizada e estoque atualizado com sucesso.",
@@ -244,7 +251,7 @@ export async function cancel(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const result = await cancelSale(context, userId, saleId, validation.data);
+    const result = await cancelSale(context, userId, saleId, validation.data, req.get("Idempotency-Key"));
 
     res.status(200).json({
       message: result.stockRestored

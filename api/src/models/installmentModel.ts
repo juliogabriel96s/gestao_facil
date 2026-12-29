@@ -48,14 +48,16 @@ export function listGroups(scope: Omit<Scope, "id">, f: EntryFilters, today: Dat
 }
 
 export async function insert(tx: Tx, scope: Scope, createdById: string, data: EntryInput,
-  rows: { installmentNumber: number; originalAmount: string; dueDate: Date }[], purchaseId?: string) {
-  const origin = purchaseId ? "PURCHASE" : "MANUAL";
+  rows: { installmentNumber: number; originalAmount: string; dueDate: Date }[], documentId?: string) {
+  const purchaseId = scope.type === "PAYABLE" ? documentId : undefined;
+  const saleId = scope.type === "RECEIVABLE" ? documentId : undefined;
+  const origin = purchaseId ? "PURCHASE" : saleId ? "SALE" : "MANUAL";
   const { originalAmount: totalAmount, dueDate: firstDueDate, ...fields } = data;
   const { companyId, type, id: installmentGroupId } = scope;
   await tx.financialInstallmentGroup.create({ data: { ...scope, origin, createdById, totalAmount,
     firstDueDate, description: data.description, issueDate: data.issueDate, installmentCount: rows.length } });
   await tx.financialEntry.createMany({ data: rows.map(row => ({
-    ...fields, ...row, companyId, type, origin, purchaseId, installmentGroupId, createdById,
+    ...fields, ...row, companyId, type, origin, purchaseId, saleId, installmentGroupId, createdById,
   })) });
 }
 

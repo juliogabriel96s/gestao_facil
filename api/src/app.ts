@@ -50,6 +50,8 @@ const financialErrorHandler: ErrorRequestHandler = (error, _req, res, _next) => 
   }
   res.status(500).json({ error: "Erro interno do servidor." });
 };
+app.use("/api/sales/:id/finalize", financialErrorHandler);
+app.use("/api/sales/:id/cancel", financialErrorHandler);
 app.use("/api/financial", financialErrorHandler);
 app.use("/api/purchases/:id/receive", financialErrorHandler);
 
