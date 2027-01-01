@@ -98,6 +98,7 @@ export function updateEntry(tx: Tx, type: FinancialEntryType, companyId: string,
 type SettlementUpdate = { settledAmount: Prisma.Decimal; status: "OPEN" | "SETTLED" | "PARTIALLY_SETTLED" };
 
 const transactionRelations = {
+  cashMovement: { select: { id: true, cashSessionId: true, type: true } },
   account: { select: { id: true, name: true, type: true, active: true } },
   performedBy: { select: { user: { select: { id: true, name: true } } } },
 } as const;
@@ -132,6 +133,8 @@ export function findOriginal(tx: Tx, companyId: string, financialEntryId: string
     where: { companyId, financialEntryId, id },
     select: { id: true, companyId: true, financialEntryId: true, type: true, amount: true,
       financialAccountId: true, paymentMethod: true,
+      account: { select: { type: true } },
+      cashMovement: transactionRelations.cashMovement,
       reversals: { where: { companyId, financialEntryId }, select: { id: true }, take: 1 } },
   });
 }
@@ -155,8 +158,8 @@ export async function netHistory(tx: Tx, companyId: string, financialEntryId: st
 }
 
 export async function lockAccount(tx: Tx, companyId: string, id: string) {
-  const [row] = await tx.$queryRaw<{ active: boolean }[]>`
-    SELECT active FROM "FinancialAccount" WHERE "companyId" = ${companyId} AND id = ${id} FOR SHARE
+  const [row] = await tx.$queryRaw<{ active: boolean; type: string }[]>`
+    SELECT active, type FROM "FinancialAccount" WHERE "companyId" = ${companyId} AND id = ${id} FOR SHARE
   `;
   return row;
 }

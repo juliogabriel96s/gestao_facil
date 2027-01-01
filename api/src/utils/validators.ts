@@ -3014,7 +3014,11 @@ export type CashMovementTypeValue =
   | "SUPPLY"
   | "WITHDRAWAL"
   | "SALE_PAYMENT"
-  | "SALE_REFUND";
+  | "SALE_REFUND"
+  | "FINANCIAL_RECEIPT"
+  | "FINANCIAL_PAYMENT"
+  | "FINANCIAL_RECEIPT_REVERSAL"
+  | "FINANCIAL_PAYMENT_REVERSAL";
 
 export interface ListCashMovementsQuery {
   cashSessionId?: string;
@@ -3033,6 +3037,10 @@ const VALID_CASH_MOVEMENT_TYPES = new Set<CashMovementTypeValue>([
   "WITHDRAWAL",
   "SALE_PAYMENT",
   "SALE_REFUND",
+  "FINANCIAL_RECEIPT",
+  "FINANCIAL_PAYMENT",
+  "FINANCIAL_RECEIPT_REVERSAL",
+  "FINANCIAL_PAYMENT_REVERSAL",
 ]);
 
 export function validateCreateCashRegisterInput(
@@ -3321,7 +3329,7 @@ export function validateListCashMovementsQuery(
   if (type !== undefined) {
     if (typeof type !== "string") {
       errors.push(
-        "O filtro type deve ser SUPPLY, WITHDRAWAL, SALE_PAYMENT ou SALE_REFUND."
+        "Tipo de movimentação de caixa inválido."
       );
     } else {
       const normalized = type.trim().toUpperCase() as CashMovementTypeValue;
@@ -3329,7 +3337,7 @@ export function validateListCashMovementsQuery(
         data.type = normalized;
       } else {
         errors.push(
-          "O filtro type deve ser SUPPLY, WITHDRAWAL, SALE_PAYMENT ou SALE_REFUND."
+          "Tipo de movimentação de caixa inválido."
         );
       }
     }

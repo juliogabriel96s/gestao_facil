@@ -53,6 +53,7 @@ export const cashMovementSelect = {
   userId: true,
   saleId: true,
   paymentId: true,
+  financialTransactionId: true,
   type: true,
   paymentMethod: true,
   amount: true,
@@ -112,6 +113,7 @@ export interface CashMovementRecord {
   userId: string;
   saleId: string | null;
   paymentId: string | null;
+  financialTransactionId: string | null;
   type: CashMovementType;
   paymentMethod: PaymentMethod | null;
   amount: Prisma.Decimal;
@@ -150,6 +152,12 @@ export interface PaymentTotalsByMethod {
 }
 
 export interface SessionCashTotals {
+  financial: {
+    receipts: Prisma.Decimal;
+    payments: Prisma.Decimal;
+    receiptReversals: Prisma.Decimal;
+    paymentReversals: Prisma.Decimal;
+  };
   openingAmount: Prisma.Decimal;
   cashSalesIn: Prisma.Decimal;
   supplies: Prisma.Decimal;
@@ -178,6 +186,7 @@ export function movementAffectsPhysicalCash(
   type: CashMovementType,
   paymentMethod: PaymentMethod | null
 ): boolean {
+  if (type.startsWith("FINANCIAL_")) return paymentMethod === PaymentMethod.CASH;
   if (type === CashMovementType.SUPPLY || type === CashMovementType.WITHDRAWAL) {
     return true;
   }
@@ -223,9 +232,25 @@ export function calculateSessionTotals(
   let cashRefundsOut = new Prisma.Decimal(0);
   let totalSales = new Prisma.Decimal(0);
 
+  const zero = new Prisma.Decimal(0);
+  const financial = { receipts: zero, payments: zero, receiptReversals: zero, paymentReversals: zero };
   const methodMap = new Map<PaymentMethod, { total: Prisma.Decimal; count: number }>();
 
   for (const movement of movements) {
+    switch (movement.type) {
+      case "FINANCIAL_RECEIPT":
+        financial.receipts = financial.receipts.plus(movement.amount);
+        continue;
+      case "FINANCIAL_PAYMENT":
+        financial.payments = financial.payments.plus(movement.amount);
+        continue;
+      case "FINANCIAL_RECEIPT_REVERSAL":
+        financial.receiptReversals = financial.receiptReversals.plus(movement.amount);
+        continue;
+      case "FINANCIAL_PAYMENT_REVERSAL":
+        financial.paymentReversals = financial.paymentReversals.plus(movement.amount);
+        continue;
+    }
     if (movement.type === CashMovementType.SUPPLY) {
       supplies = supplies.plus(movement.amount);
       continue;
@@ -266,6 +291,10 @@ export function calculateSessionTotals(
     .plus(supplies)
     .minus(withdrawals)
     .minus(cashRefundsOut)
+    .plus(financial.receipts)
+    .minus(financial.payments)
+    .minus(financial.receiptReversals)
+    .plus(financial.paymentReversals)
     .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
   const salesByPaymentMethod: PaymentTotalsByMethod[] = Array.from(
@@ -283,9 +312,30 @@ export function calculateSessionTotals(
     withdrawals: withdrawals.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
     cashRefundsOut: cashRefundsOut.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
     expectedCash,
+    financial,
     salesByPaymentMethod,
     totalSales: totalSales.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
   };
+}
+
+// A mesma linha serializa vendas, devoluções, movimentos manuais e fechamento.
+export async function lockFinancialSession(tx: Prisma.TransactionClient, companyId: string, cashSessionId: string) {
+  const [session] = await tx.$queryRaw<Array<LockedSessionRow & {
+    userId: string; active: boolean; openingAmount: Prisma.Decimal;
+  }>>`
+    SELECT s.id, s."closedAt", s."userId", s."openingAmount", r.active
+    FROM "CashSession" s JOIN "CashRegister" r ON r.id = s."cashRegisterId"
+    WHERE s.id = ${cashSessionId} AND r."companyId" = ${companyId}
+    FOR UPDATE OF s`;
+  return session;
+}
+
+export async function availableCash(tx: Prisma.TransactionClient, companyId: string,
+  cashSessionId: string, openingAmount: Prisma.Decimal) {
+  const movements = await tx.cashMovement.findMany({
+    where: { companyId, cashSessionId }, select: { type: true, paymentMethod: true, amount: true },
+  });
+  return calculateSessionTotals(openingAmount, movements).expectedCash;
 }
 
 export async function findCashRegisterByIdInCompany(

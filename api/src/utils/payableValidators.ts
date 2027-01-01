@@ -82,25 +82,28 @@ export interface Settlement {
   amount: string;
   financialAccountId: string;
   paymentMethod: PaymentMethod;
+  cashSessionId?: string;
   notes: string | null;
 }
 
 export function validateSettlement(requestId: string | undefined, body: unknown): ValidationResult<Settlement> {
   if (!validRequestId(requestId)) return invalid("Idempotency-Key ausente ou inválida.");
   if (!body || typeof body !== "object" || Array.isArray(body)
-    || Object.keys(body).some(k => !["amount", "financialAccountId", "paymentMethod", "notes"].includes(k))) {
+    || Object.keys(body).some(k => !["amount", "financialAccountId", "paymentMethod", "cashSessionId", "notes"].includes(k))) {
     return invalid("Corpo ou campos inválidos.");
   }
   const input = body as Record<string, unknown>;
   const amount = money(input.amount);
   if (!amount.valid) return amount;
-  const { financialAccountId } = input;
+  const { financialAccountId, cashSessionId } = input;
+  if (cashSessionId !== undefined && (!validId(cashSessionId) || input.paymentMethod !== "CASH"))
+    return invalid("A sessão de caixa exige identificação válida e pagamento em dinheiro.");
   if (!validId(financialAccountId)) return invalid("Conta financeira inválida.");
   const paymentMethod = Object.values(PaymentMethod).find(method => method === input.paymentMethod);
   if (!paymentMethod) return invalid("Forma de pagamento inválida.");
   const notes = input.notes == null ? null : text(input.notes, 2000);
   if (notes === undefined) return invalid("Observações inválidas (até 2000 caracteres).");
-  return { valid: true, data: { requestId, amount: amount.data, financialAccountId, paymentMethod, notes } };
+  return { valid: true, data: { requestId, amount: amount.data, financialAccountId, paymentMethod, notes, cashSessionId } };
 }
 
 export function validateHistory(query: Record<string, unknown>): ValidationResult<PaginationQuery> {

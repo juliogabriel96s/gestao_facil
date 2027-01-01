@@ -1,3 +1,4 @@
+import { financialCashCases } from "./financialCashCases";
 import { saleFinancialCases } from "./saleFinancialCases";
 import { testReports } from "./financialReportCases";
 import { testReversals } from "./reversalCases";
@@ -33,10 +34,10 @@ test("HTTP financeiro em PostgreSQL descartável", {
 
   const [history] = await db.$queryRaw<{ applied: number }[]>`
     SELECT count(*)::int AS applied FROM _prisma_migrations
-    WHERE migration_name = '20261223000000_financial_foundation'
+    WHERE migration_name IN ('20261223000000_financial_foundation', '20261230110000_financial_cash')
       AND finished_at IS NOT NULL AND rolled_back_at IS NULL
   `;
-  assert.equal(history.applied, 1);
+  assert.equal(history.applied, 2);
 
 
   process.env.JWT_SECRET = randomUUID();
@@ -358,5 +359,7 @@ test("HTTP financeiro em PostgreSQL descartável", {
   await testReversals(t, call, userId);
   await testInstallments(t, call, userId);
   await testReports(t, call, userId);
-  await saleFinancialCases(t, base.replace(/financial\/$/, ""), session.token, userId);
+  const api = base.replace(/financial\/$/, "");
+  await saleFinancialCases(t, api, session.token, userId);
+  await financialCashCases(t, api, session.token, userId);
 });

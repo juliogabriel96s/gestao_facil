@@ -3,6 +3,7 @@ import type { Settlement, Reversal } from "../utils/payableValidators";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma, UserRole, type FinancialEntryType } from "../generated/prisma/client";
 import { findReservation } from "../models/financialModel";
+import { availableCash, lockFinancialSession } from "../models/cashModel";
 import * as model from "../models/payableModel";
 import type { EntryFilters, EntryInput, EntryWrite } from "../utils/payableValidators";
 import { assertCompanyRole, authorizeCompanyAccess, type AuthorizedCompanyContext } from "./companyService";
@@ -140,8 +141,28 @@ function balanceStatus(settled: Prisma.Decimal, original: Prisma.Decimal) {
   return settled.eq(original) ? "SETTLED" : "PARTIALLY_SETTLED";
 }
 
+async function prepareCash(tx: Prisma.TransactionClient, companyId: string, userId: string,
+  cashSessionId: string, direction: FinancialEntryType, reversal: boolean, amount: Prisma.Decimal) {
+  const session = await lockFinancialSession(tx, companyId, cashSessionId);
+  if (!session) throw new FinancialError("Sessão de caixa não encontrada ou sem acesso.", 404);
+  if (session.closedAt) throw new FinancialError("Sessão de caixa encerrada. A operação física foi bloqueada.", 409);
+  if (session.userId !== userId) throw new FinancialError("Utilize a sessão do próprio operador.", 403);
+  if (!session.active) throw new FinancialError("Caixa físico inativo.", 409);
+  const type = direction === "RECEIVABLE"
+    ? (reversal ? "FINANCIAL_RECEIPT_REVERSAL" : "FINANCIAL_RECEIPT")
+    : (reversal ? "FINANCIAL_PAYMENT_REVERSAL" : "FINANCIAL_PAYMENT");
+  if (type === "FINANCIAL_PAYMENT" || type === "FINANCIAL_RECEIPT_REVERSAL") {
+    const balance = await availableCash(tx, companyId, cashSessionId, session.openingAmount);
+    if (amount.gt(balance)) throw new FinancialError("Saldo físico insuficiente no caixa.", 409);
+  }
+  return (financialTransactionId: string) => tx.cashMovement.create({
+    data: { companyId, cashSessionId, userId, financialTransactionId, type, amount, paymentMethod: "CASH" },
+    select: { id: true, cashSessionId: true, type: true },
+  });
+}
+
 async function reverseOriginal(tx: Prisma.TransactionClient, companyId: string, id: string,
-  userId: string, resourceId: string, input: Reversal, current: Prisma.Decimal) {
+  userId: string, resourceId: string, input: Reversal, current: Prisma.Decimal, direction: FinancialEntryType) {
   const original = await model.findOriginal(tx, companyId, id, input.transactionId);
   if (!original) throw new FinancialError("Transação não encontrada ou sem acesso.", 404);
   if (original.type !== "SETTLEMENT") throw new FinancialError("Não é possível estornar um estorno.", 409);
@@ -149,9 +170,15 @@ async function reverseOriginal(tx: Prisma.TransactionClient, companyId: string, 
   if (!original.amount.isFinite() || !original.amount.gt(0) || original.amount.gt(current)) {
     throw new FinancialError("Valor incompatível com o saldo liquidado.", 409);
   }
+  if ((original.account.type === "PHYSICAL_CASH") !== !!original.cashMovement)
+    throw new FinancialError("Vínculo físico inconsistente.", 409);
+  const move = original.cashMovement
+    ? await prepareCash(tx, companyId, userId, original.cashMovement.cashSessionId, direction, true, original.amount)
+    : undefined;
   // A FK composta preserva a conta histórica, mesmo após desativação.
   try {
-    return await model.createReversal(tx, resourceId, userId, input.reason, original);
+    const transaction = await model.createReversal(tx, resourceId, userId, input.reason, original);
+    return { transaction, move };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"
       && String(error.meta?.target).includes("reversalOfId")) {
@@ -173,7 +200,7 @@ export async function postTransaction(context: AuthorizedCompanyContext, type: F
   const payload = "transactionId" in input
     ? { operation, id, transactionId: input.transactionId, reason: input.reason }
     : { operation, id, amount: input.amount, financialAccountId: input.financialAccountId,
-        paymentMethod: input.paymentMethod, notes: input.notes };
+        paymentMethod: input.paymentMethod, notes: input.notes, cashSessionId: input.cashSessionId };
   const requestFingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
   const reservation = { companyId, operation, userId, requestId: input.requestId, requestFingerprint, resourceId: randomUUID() };
   const result = await model.reserveEntry(reservation, async tx => {
@@ -189,8 +216,9 @@ export async function postTransaction(context: AuthorizedCompanyContext, type: F
     }
 
     let transaction;
+    let move: Awaited<ReturnType<typeof prepareCash>> | undefined;
     if ("transactionId" in input) {
-      transaction = await reverseOriginal(tx, companyId, id, userId, reservation.resourceId, input, net);
+      ({ transaction, move } = await reverseOriginal(tx, companyId, id, userId, reservation.resourceId, input, net, type));
     } else {
       const account = await model.lockAccount(tx, companyId, input.financialAccountId);
       if (!account) throw new FinancialError("Conta financeira não encontrada ou sem acesso.", 404);
@@ -198,12 +226,18 @@ export async function postTransaction(context: AuthorizedCompanyContext, type: F
       if (row.originalAmount.minus(net).lt(input.amount)) {
         throw new FinancialError("Valor superior ao saldo pendente.", 409);
       }
+      if ((account.type === "PHYSICAL_CASH") !== !!input.cashSessionId)
+        throw new FinancialError("A conta de caixa físico e a sessão devem ser informadas juntas.", 400);
+      if (input.cashSessionId) {
+        move = await prepareCash(tx, companyId, userId, input.cashSessionId, type, false, new Prisma.Decimal(input.amount));
+      }
       transaction = await model.createSettlement(tx, reservation, id, input);
     }
     const settledAmount = reversal ? net.minus(transaction.amount) : net.plus(transaction.amount);
     const entry = await model.updateEntry(tx, type, companyId, id, {
       settledAmount, status: balanceStatus(settledAmount, row.originalAmount),
     });
+    if (move) transaction.cashMovement = await move(transaction.id);
     return { transaction: presentTransaction(transaction), entry: present(entry, businessDay()) };
   });
   if (result) return result;
@@ -217,5 +251,7 @@ export async function postTransaction(context: AuthorizedCompanyContext, type: F
   }
   const original = await model.findPostedTransaction(companyId, id, prior.resourceId, type, reversal?.transactionId);
   if (!original) missing();
+  if (original.cashMovement && original.userId !== userId)
+    throw new FinancialError("Somente o operador original pode repetir a operação física.", 403);
   return { transaction: presentTransaction(original), entry: await details(fresh, type, id) };
 }

@@ -343,7 +343,7 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 
 **[Etapa 2 — Categorias e contas financeiras](FINANCIAL.md#etapa-2). Concluída.** Os 12 endpoints passaram pela homologação combinada. As cinco suítes registraram 67 casos individuais aprovados.
 
-**Progresso do módulo financeiro** — Etapas 0 a 10 concluídas, 11 de 13 no total e 2 restantes. Os 84,62% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
+**Progresso do módulo financeiro** — Etapas 0 a 11 implementadas e validadas, 12 de 13 no total e uma restante. Os 92,31% refletem a quantidade de etapas concluídas e não estimam o esforço restante. A aplicação local da Etapa 1.1 faz parte da Etapa 1.
 
 **[Etapa 3 — Contas a pagar](FINANCIAL.md#etapa-3).** Implementada e homologada. As cinco suítes passaram com 95 casos individuais, incluindo 28 novos. Os oito testes manuais foram aprovados. A integração opcional está descrita na [Etapa 9](FINANCIAL.md#etapa-9).
 
@@ -369,8 +369,9 @@ Podem ficar para depois do MVP a venda a prazo integrada, parcelamento automáti
 9. [x] **[Etapa 8 — Resumo financeiro e fluxo de caixa](FINANCIAL.md#etapa-8).** Encerrada com seis consultas novas, 42 endpoints financeiros, 308 testes individuais e [22 cenários homologados](FINANCIAL.md#homologação-da-etapa-8-no-insomnia).
 10. [x] **[Etapa 9 — Integração financeira com compras](FINANCIAL.md#etapa-9).** Encerrada com recebimento opcional, títulos de origem PURCHASE e consulta por compra. Foram aprovados 341 testes individuais na implementação e [33 cenários de homologação](FINANCIAL.md#homologação-funcional-da-etapa-9).
 11. [x] **[Etapa 10 — Integração financeira com vendas a prazo](FINANCIAL.md#etapa-10).** Encerrada em 29/12/2026 com [16 de 16 cenários manuais reduzidos aprovados](FINANCIAL.md#homologação-manual-reduzida-da-etapa-10) e 372 testes individuais aprovados na implementação. A quitação integral continua obrigatória na modalidade tradicional. Na integrada, pagamentos aprovados mais títulos gerados devem cobrir o total exato. [Roteiro de homologação](VENDAS_PRAZO.md).
-12. [ ] **Etapa 11 — Integração com o caixa físico.** Definir a conciliação de numerário da sessão. Até lá, manter as baixas externas à gaveta, sem suprimentos ou sangrias automáticos.
+12. [x] **[Etapa 11 — Integração com o caixa físico](FINANCEIRO_CAIXA.md).** Concluída em 01/01/2027 com 12/12 cenários manuais e auditoria local aprovada. Liquidações físicas usam conta PHYSICAL_CASH e sessão explícita. Estornos exigem a sessão original aberta. Migration aplicada ao banco local em 29/12/2026 com backup restaurado e validado em ambiente isolado. A [Etapa 11.2](FINANCEIRO_CAIXA.md#etapa-112) corrigiu e validou a inicialização compilada.
 13. [ ] **Etapa 12 — Validação final e documentação.** Pendente.
+   - [ ] Medir espera por travas, latência e memória ao liquidar, estornar e fechar sessões longas sob concorrência. Conferir planos das consultas de movimentos.
    - [ ] Testar desempenho e escalabilidade com grandes volumes de parcelamentos e grupos de 120 parcelas. Variar paginação até 100 grupos e filtros combinados. Medir consumo de memória, tempo de resposta e concorrência e examinar as consultas e os planos de execução no PostgreSQL.
 
 ### Homologação das próximas etapas

@@ -24,7 +24,7 @@ flowchart LR
 
 | Tecnologia | Responsabilidade |
 | --- | --- |
-| Node.js, TypeScript estrito e CommonJS | Execução, contratos entre camadas e formato dos módulos |
+| Node.js, TypeScript estrito e CommonJS | NodeNext respeita o pacote commonjs. O gerador prisma-client usa moduleFormat = "cjs" para o mesmo formato de execução. Veja a [Etapa 11.2](FINANCEIRO_CAIXA.md#etapa-112). |
 | Express 5, cors e dotenv | Roteamento HTTP, processamento de JSON, CORS e configuração por ambiente |
 | bcryptjs e jsonwebtoken | Proteção e comparação de senhas, assinatura e verificação de JWT |
 | Prisma 6 e Prisma.Decimal | Cliente tipado, transações, acesso a SQL, migrations e aritmética decimal |
@@ -258,7 +258,11 @@ Cancelar rascunho não repõe estoque. Para uma venda concluída, a transação 
 2. **Operação.** Suprimento (`SUPPLY`) adiciona dinheiro e sangria (`WITHDRAWAL`) retira até o disponível. A sessão deve estar aberta e pertencer ao operador. Com várias sessões, a operação manual precisa identificar o caixa e a consulta de movimentos precisa desambiguar a sessão. A finalização de venda exige uma única sessão aberta.
 3. **Fechamento.** Sob trava, o model recalcula o esperado pelos movimentos, compara com o contado e grava valores, diferença, horário e responsável. A atualização condicionada impede fechar novamente a mesma sessão.
 
-**Esperado** = abertura + recebimentos CASH + suprimentos − sangrias − devoluções efetivas CASH.
+**Esperado** = abertura + vendas CASH + suprimentos − sangrias − devoluções comerciais CASH + recebimentos financeiros físicos − pagamentos financeiros físicos − estornos físicos de recebimentos + estornos físicos de pagamentos.
+
+Na [Etapa 11](FINANCEIRO_CAIXA.md), payableService usa a reserva financeira e trava o título antes de validar a conta e travar a sessão. cashModel calcula a disponibilidade sob a mesma trava das demais operações de caixa. CashMovement referencia FinancialTransaction por empresa e ID, com unicidade e verificação diferida da existência do movimento no commit. A sessão vem do movimento. O histórico financeiro identifica o evento original pelo reversalOfId no estorno. O fechamento grava o saldo conciliado com os quatro novos tipos.
+
+A [auditoria de encerramento](FINANCEIRO_CAIXA.md#encerramento) confirmou cinco movimentos para seis eventos em 01/01/2027. O Pix externo ficou fora da sessão. A Etapa 11 foi concluída. Como a leitura de movimentos para calcular a disponibilidade ocorre sob trava, a Etapa 12 deverá medir como o tamanho do histórico afeta a espera de operações concorrentes na mesma sessão.
 
 **Diferença** = valor contado − esperado. Uma diferença negativa indica falta de dinheiro físico.
 

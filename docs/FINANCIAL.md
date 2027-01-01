@@ -104,10 +104,10 @@ Execute em `api/`. Use somente um PostgreSQL descartável em loopback, porta 567
 npx prisma validate
 npx prisma generate
 npm run build
-node --import tsx --test tests/financial.test.ts tests/financialMigrations.test.ts tests/cash.test.ts tests/purchase.test.ts tests/financialHttp.test.ts
+node --import tsx --test --test-concurrency=1 tests/financial.test.ts tests/financialMigrations.test.ts tests/cash.test.ts tests/purchase.test.ts tests/financialHttp.test.ts
 ```
 
-[financial.test.ts](../api/tests/financial.test.ts) testa cadastros, títulos, parcelas, liquidação, estorno, escopo, idempotência concorrente e rejeições no banco. [financialMigrations.test.ts](../api/tests/financialMigrations.test.ts) aplica nove migrations do zero e, separadamente, oito migrations, dados fictícios e a nona. Verifica histórico, preservação, ausência de lançamentos retroativos, CHECKs, FKs restritivas, índice de normalização, gatilho e proteções de caixa.
+[financial.test.ts](../api/tests/financial.test.ts) testa cadastros, títulos, parcelas, liquidação, estorno, escopo, idempotência concorrente e rejeições no banco. [financialMigrations.test.ts](../api/tests/financialMigrations.test.ts) aplica dez migrations do zero e, separadamente, oito migrations, dados fictícios, a nona, dados legados de caixa e financeiro e a décima. Verifica histórico, preservação, ausência de lançamentos retroativos, CHECKs, FKs restritivas, índice de normalização, gatilho e proteções de caixa.
 
 Na validação da Etapa 1 em PostgreSQL 18, o executor registrou 33 aprovações, incluindo dois agrupadores, sem falhas nem testes pulados. O status ficou atualizado e o diff estrutural ficou vazio nos dois caminhos. A conferência incremental adicional comparou sete tabelas com dados fictícios antes e depois. Esses resultados não validam serviços ou endpoints financeiros.
 
@@ -1650,7 +1650,7 @@ Build, tipagem estrita dos testes e validação Prisma passaram. O diff de schem
 
 **Etapa 10 homologada e concluída em 29/12/2026.**
 
-As etapas 0 a 10 estão concluídas, totalizando 11 de 13 (84,62%). As etapas 11 e 12 permanecem pendentes. [Roteiro manual no Insomnia](VENDAS_PRAZO.md). Permanecem 42 endpoints financeiros. Foram ampliadas duas rotas comerciais e uma consulta financeira, sem alteração do schema, migration, novo enum ou dependência.
+[Roteiro manual no Insomnia](VENDAS_PRAZO.md). Permanecem 42 endpoints financeiros. Foram ampliadas duas rotas comerciais e uma consulta financeira, sem alteração do schema, migration, novo enum ou dependência.
 
 ### Finalizar e consultar
 
@@ -1769,3 +1769,31 @@ A sessão `cmy8zr5c700011lq0hg8zby4v` terminou CLOSED. A abertura de R$ 100,00 m
 A observação de abertura retornou nula. Foi enviado openingNotes, mas o contrato de POST /api/cash/open recebe notes. O serviço encaminha notes e o modelo grava openingNotes. O código foi preservado. A sessão histórica foi consultada antes da rodada, sem nova leitura após o fechamento da nova sessão.
 
 Nem todas as evidências incluíram códigos HTTP. Os códigos do roteiro são expectativas. Concorrência, rollback, isolamento multiempresa e permissões tiveram cobertura detalhada na automação anterior. A validação geral e os testes de desempenho continuam previstos para a Etapa 12.
+
+## Etapa 11
+
+Etapa 11 concluída em 01/01/2027 com 12/12 cenários manuais aprovados e auditoria local conciliada. O módulo financeiro tem 12 de 13 etapas implementadas e validadas (92,31%). Permanecem 42 endpoints financeiros. Veja as [evidências](FINANCEIRO_CAIXA.md#encerramento). A Etapa 12 não foi iniciada. Consulte o [contrato, procedimento de implantação e roteiro de 12 cenários](FINANCEIRO_CAIXA.md).
+
+A integração é opcional por liquidação. A conta PHYSICAL_CASH exige CASH e cashSessionId da sessão aberta do próprio operador na empresa. O estorno financeiro integral da liquidação individual herda o vínculo físico e exige a sessão original aberta. A conta EXTERNAL_CASH continua fora da gaveta. A entrada comercial de uma venda continua separada das liquidações posteriores de seus títulos.
+
+Nas seções anteriores, as descrições de liquidações sem efeitos físicos continuam válidas para as contas externas. Esta etapa amplia os dois POST de liquidação, os dois POST de estorno e os dois GET de histórico. A criação e a filtragem de contas aceitam PHYSICAL_CASH. Os relatórios continuam agregando apenas eventos financeiros. A nova migration incremental é necessária antes do uso da versão atual da API.
+
+### Validação automatizada da Etapa 11
+
+A execução sequencial das cinco suítes em PostgreSQL 18 descartável aprovou os 372 testes individuais anteriores e [24 novos](../api/tests/financialCashCases.ts). Foram 396 individuais e três agrupadores, totalizando 399 registros aprovados em 195,299 s, sem falhas, cancelamentos ou ignorados. As requisições concorrentes dentro dos testes disputaram título, chave, saldo, estorno, sangria, venda, devolução e fechamento. Oito falhas controladas abrangeram inserção do evento, atualização do título, movimento físico e confirmação da reserva, tanto na baixa quanto no estorno. Cada ensaio comparou o estado persistido e reutilizou a chave.
+
+Passaram build, validação Prisma, geração do cliente e tipagem estrita. Os três bancos temporários apresentaram dez migrations aplicadas e diff estrutural vazio. A instalação limpa e a atualização conservaram as proteções anteriores. Na atualização, a sessão fechada, o movimento anterior e a liquidação externa de mesmo valor permaneceram sem associação retroativa. Foram conferidos os novos índices, FK, CHECK e gatilhos no PostgreSQL. A homologação manual permanece pendente.
+
+A [Etapa 11.2](FINANCEIRO_CAIXA.md#etapa-112) repetiu os 396 casos em PostgreSQL descartável e validou separadamente o novo teste do servidor compilado. A correção do gerador não exigiu migration.
+
+### Etapa 11.1 — Aplicação local em 29/12/2026
+
+A aplicação autorizada ocorreu apenas no banco local de desenvolvimento gestao_facil, schema public, PostgreSQL 18.6, Prisma 6.19.3. As nove migrations anteriores estavam íntegras e o schema coincidia com o da Etapa 10. Antes do deploy, a porta da API estava livre e não havia outros clientes no banco.
+
+O backup completo em formato custom foi armazenado fora do Git, com acesso restrito. A restauração em cluster isolado validou dados e objetos, sem reproduzir proprietários ou privilégios. O servidor descartável foi encerrado e seu diretório removido. O arquivo de backup foi preservado.
+
+O comando `npx prisma migrate deploy` aplicou exclusivamente `20261230110000_financial_cash`. O histórico passou de nove para dez migrations sem falhas ou pendências. O diff Prisma ficou vazio. A auditoria comparou assinaturas SHA-256 do conteúdo ordenado por ID das 22 tabelas de negócio e dos nove registros anteriores de migration, desconsiderando apenas a nova coluna nula. Os dados e os objetos anteriores foram preservados. O novo gatilho diferido também gera uma entrada em pg_constraint, considerada entre os novos objetos.
+
+Continuaram existentes sete movimentos de caixa, duas sessões fechadas, cinco contas financeiras, 20 títulos, 21 transações e 55 reservas. Nenhuma conta PHYSICAL_CASH ou associação física retroativa foi criada. Foram verificados os cinco novos valores de enum, a coluna opcional, a FK composta, os dois índices únicos, o CHECK e os dois gatilhos. O gatilho de imutabilidade anterior permaneceu ativo.
+
+A validação Prisma, geração do cliente, build e tipagem estrita passaram. A aplicação respondeu 200 em GET / em porta temporária, com consultas Prisma em transação somente leitura. Não houve execução da suíte integrada no banco local. Naquela data, a homologação ainda estava pendente.

@@ -158,23 +158,19 @@ Pare diante de divergências inesperadas ou falha no backup. Não use `prisma mi
 
 ## Desenvolvimento, build e testes
 
-Execute os comandos a seguir a partir de `api/`:
+Em `api/`, com o ambiente configurado e o banco preparado, execute a sequência abaixo. Use `npm ci` na instalação limpa. Após alterar o gerador ou o schema, repita a partir da geração.
 
 ```sh
-npm run dev
-```
-
-O comando inicia o servidor em modo de observação (`tsx watch`). Para gerar o build TypeScript:
-
-```sh
+npm ci
+npm run prisma:generate
 npm run build
+node --test tests/compiled.test.cjs
+npm start
 ```
 
-Após o build, o servidor compilado pode ser iniciado com:
+O teste importa o JavaScript compilado diretamente no Node e verifica `GET /` em porta local temporária. Ele não consulta o banco. O comando `npm start` executa `dist/server.js` e conecta ao PostgreSQL antes de escutar na porta configurada (3333 por padrão). Mantenha o cliente gerado e o motor nativo em `src/generated/prisma/` disponíveis ao executar a partir de `api/`.
 
-```sh
-npm run start
-```
+Para desenvolvimento, após a geração, use `npm run dev` (tsx watch). A [Etapa 11.2](docs/FINANCEIRO_CAIXA.md#etapa-112) validou os dois modos.
 
 Execute as suítes de caixa e compras em `api/` com Node.js. Não há script `npm test`.
 
@@ -226,7 +222,8 @@ A API usa o prefixo `/api`. A rota `GET /` é pública e retorna uma mensagem de
 | [Parcelamentos financeiros](docs/FINANCIAL.md#etapa-7) | Etapa 7 encerrada com 285 testes individuais e [23 cenários manuais aprovados](docs/FINANCIAL.md#homologação-manual-da-etapa-7). Grupos de 2 a 120 títulos mensais, liquidação e estorno por parcela e cancelamento integral elegível. A etapa chegou a 36 endpoints. |
 | [Resumo e fluxo de caixa](docs/FINANCIAL.md#etapa-8) | Etapa 8 encerrada com 308 testes individuais e [22 cenários aprovados](docs/FINANCIAL.md#homologação-da-etapa-8-no-insomnia) no Insomnia e na automação. Seis GET para resumo, realizado, projetado, próximos vencimentos, categorias e contas. Total de 42 endpoints financeiros. |
 | [Compras e contas a pagar](docs/FINANCIAL.md#etapa-9) | Etapa 9 encerrada com [33 cenários homologados](docs/FINANCIAL.md#homologação-funcional-da-etapa-9) e 341 testes individuais aprovados na implementação. PATCH /api/purchases/:id/receive aceita geração opcional de 1 a 120 títulos. GET /api/financial/payables aceita purchaseId. Permanecem 42 endpoints financeiros. |
-| [Vendas a prazo](docs/FINANCIAL.md#etapa-10) | Etapa 10 concluída em 29/12/2026 com [16 de 16 cenários manuais reduzidos aprovados](docs/FINANCIAL.md#homologação-manual-reduzida-da-etapa-10) e 372 testes individuais aprovados na implementação. Progresso de 11 de 13 etapas (84,62%). Etapas 11 e 12 pendentes. OWNER e ADMIN podem financiar o saldo na finalização e cancelar a venda sem histórico de liquidações. Consulte por `GET /api/financial/receivables?saleId=...`. [Roteiro do Insomnia](docs/VENDAS_PRAZO.md). |
+| [Vendas a prazo](docs/FINANCIAL.md#etapa-10) | Etapa 10 concluída em 29/12/2026 com [16 de 16 cenários manuais reduzidos aprovados](docs/FINANCIAL.md#homologação-manual-reduzida-da-etapa-10) e 372 testes individuais aprovados na implementação. OWNER e ADMIN podem financiar o saldo na finalização e cancelar a venda sem histórico de liquidações. Consulte por `GET /api/financial/receivables?saleId=...`. [Roteiro do Insomnia](docs/VENDAS_PRAZO.md). |
+| [Financeiro e caixa físico](docs/FINANCEIRO_CAIXA.md) | Etapa 11 com integração opcional para liquidações e estornos em dinheiro. A migration obrigatória já foi aplicada ao banco local de desenvolvimento. Etapa 11 concluída em 01/01/2027 com 12/12 cenários manuais aprovados e auditoria local conciliada. O módulo financeiro tem 12 de 13 etapas implementadas e validadas (92,31%). Etapa 12 pendente. Mantém os 42 endpoints financeiros. |
 
 Os exemplos a seguir usam `localhost:3333` e dados fictícios. Não reutilize a senha ou o segredo de demonstração fora de um ambiente local.
 

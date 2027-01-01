@@ -5,8 +5,9 @@
 // Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
 }
 
 datasource db {
@@ -61,6 +62,10 @@ enum CashMovementType {
   WITHDRAWAL
   SALE_PAYMENT
   SALE_REFUND
+  FINANCIAL_RECEIPT
+  FINANCIAL_PAYMENT
+  FINANCIAL_RECEIPT_REVERSAL
+  FINANCIAL_PAYMENT_REVERSAL
 }
 
 model Company {
@@ -373,6 +378,9 @@ model CashSession {
 }
 
 model CashMovement {
+  financialTransactionId String?
+  financialTransaction FinancialTransaction? @relation(fields: [companyId, financialTransactionId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([companyId, financialTransactionId])
   requestId String?
   @@unique([companyId, requestId])
   id            String            @id @default(cuid())
@@ -498,6 +506,7 @@ enum FinancialAccountType {
   DIGITAL_WALLET
   EXTERNAL_CASH
   OTHER
+  PHYSICAL_CASH
 }
 
 enum FinancialTransactionType {
@@ -612,6 +621,8 @@ model FinancialEntry {
 
 /// Histórico de inclusão. Correções devem criar um estorno integral.
 model FinancialTransaction {
+  cashMovement CashMovement?
+  @@unique([companyId, id])
   id                 String                    @id @default(cuid())
   companyId          String
   financialEntryId   String

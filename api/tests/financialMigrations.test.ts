@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
@@ -7,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { PrismaClient } from "../src/generated/prisma/client";
 
+const physical = "20261230110000_financial_cash";
 const foundation = "20261223000000_financial_foundation";
 const source = resolve("prisma/migrations");
 const cli = resolve("node_modules/prisma/build/index.js");
@@ -50,8 +52,9 @@ for (const database of ["gf_finance_clean", "gf_finance_upgrade"]) {
     mkdirSync(migrations);
     copyFileSync(resolve("prisma/schema.prisma"), join(work, "schema.prisma"));
     copyFileSync(join(source, "migration_lock.toml"), join(migrations, "migration_lock.toml"));
-    const versions = readdirSync(source).filter(v => /^\d{14}_/.test(v) && v <= foundation).sort();
-    assert.equal(versions.length, 9);
+    const versions = readdirSync(source).filter(v => /^\d{14}_/.test(v) && v <= physical).sort();
+    assert.equal(versions.length, 10);
+    assert.equal(versions[9], physical);
     assert.equal(versions[8], foundation);
 
     async function deploy(steps: string[], count: number) {
@@ -72,7 +75,7 @@ for (const database of ["gf_finance_clean", "gf_finance_upgrade"]) {
     }
 
     if (database === "gf_finance_clean") {
-      await deploy(versions, 9);
+      await deploy(versions, 10);
     } else {
       await deploy(versions.slice(0, 8), 8);
       await verifyTarget();
@@ -94,6 +97,39 @@ for (const database of ["gf_finance_clean", "gf_finance_upgrade"]) {
       db.financialInstallmentGroup.count(), db.financialTransaction.count(), db.financialRequest.count(),
     ]);
     assert.deepEqual(counts, [0, 0, 0, 0, 0, 0]);
+    if (database === "gf_finance_upgrade") {
+      await verifyTarget();
+      const companyId = (await db.company.findFirstOrThrow()).id;
+      const { id: userId } = await db.user.create({ data: {
+        name: "Teste", email: randomUUID() + "@example.test", passwordHash: randomUUID(),
+        memberships: { create: { companyId, role: "OWNER" } },
+      }, select: { id: true } });
+      const register = await db.cashRegister.create({ data: { companyId, name: "Histórico" } });
+      const session = await db.cashSession.create({ data: {
+        cashRegisterId: register.id, userId, openingAmount: 10, closingAmount: 15, closedAt: new Date(),
+        expectedClosingAmount: 15, difference: 0, closedById: userId,
+      } });
+      const movement = await db.cashMovement.create({ data: {
+        companyId, cashSessionId: session.id, userId, type: "SUPPLY", amount: 5,
+      }, select: { id: true, amount: true, createdAt: true } });
+      const account = await db.financialAccount.create({ data: { companyId, name: "Externo", type: "EXTERNAL_CASH" } });
+      const category = await db.financialCategory.create({ data: { companyId, name: "Teste", type: "RECEIVABLE" } });
+      const title = await db.financialEntry.create({ data: {
+        companyId, categoryId: category.id, createdById: userId, description: "Anterior", type: "RECEIVABLE",
+        issueDate: new Date(), dueDate: new Date(), originalAmount: 5, settledAmount: 5, status: "SETTLED",
+      } });
+      const event = await db.financialTransaction.create({ data: {
+        companyId, userId, financialAccountId: account.id, financialEntryId: title.id, amount: 5,
+        type: "SETTLEMENT", paymentMethod: "CASH", transactionDate: new Date(),
+      } });
+      await deploy([physical], 10);
+      assert.deepEqual(await db.cashSession.findUnique({ where: { id: session.id } }), session);
+      assert.deepEqual(await db.cashMovement.findUnique({ where: { id: movement.id },
+        select: { id: true, amount: true, createdAt: true, financialTransactionId: true } }),
+        { ...movement, financialTransactionId: null });
+      assert.deepEqual(await db.financialTransaction.findUnique({ where: { id: event.id },
+        include: { cashMovement: true } }), { ...event, cashMovement: null });
+    }
     const [objects] = await db.$queryRaw<{ checks: number; links: number; indexes: number; triggers: number }[]>`
       SELECT
         count(*) FILTER (WHERE contype = 'c')::int AS checks,
@@ -110,5 +146,13 @@ for (const database of ["gf_finance_clean", "gf_finance_upgrade"]) {
       SELECT conname FROM pg_constraint WHERE conname = 'CashMovement_positive' AND convalidated
     `;
     assert.equal(cashCheck.length, 1);
+    const [physicalObjects] = await db.$queryRaw<{ checks: number; triggers: number; indexes: number }[]>`
+      SELECT (SELECT count(*)::int FROM pg_constraint WHERE convalidated AND conname IN
+        ('CashMovement_financial_check','CashMovement_companyId_financialTransactionId_fkey')) AS checks,
+        (SELECT count(*)::int FROM pg_trigger WHERE tgenabled = 'O' AND tgname IN
+        ('FinancialTransaction_require_movement','CashMovement_financial_guard')) AS triggers,
+        (SELECT count(*)::int FROM pg_indexes WHERE schemaname = 'public' AND indexname IN
+        ('FinancialTransaction_companyId_id_key','CashMovement_companyId_financialTransactionId_key')) AS indexes`;
+    assert.deepEqual(physicalObjects, { checks: 2, triggers: 2, indexes: 2 });
   });
 }
